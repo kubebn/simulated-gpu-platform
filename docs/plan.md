@@ -1,13 +1,12 @@
 # Plan: simulated GPU undercloud
 
-Status: **approved on 2026-12-28, in progress.** Milestone 7 (Holmes) is on hold.
+Status: **approved on 2026-12-28, in progress.** The SRE agent (HolmesGPT) is out of scope for now.
 Evidence: [spikes.md](spikes.md). Reasons: [decisions.md](decisions.md). Mokka features: [mokka-coverage.md](mokka-coverage.md).
 
 ## 1. What we build
 
 `mise run up hgx` builds a Kubernetes GPU platform on a laptop with no GPUs.
 `mise run exp 01` breaks one simulated GPU, checks that the platform notices and reacts, and records how long it took.
-Later, `mise run ci:agent` asks an SRE agent what happened and scores the answer.
 
 Every GPU, NIC and fault is simulated. The lab proves control-plane behaviour only: never performance, CUDA, NCCL or RDMA.
 
@@ -24,23 +23,21 @@ A scenario is a small file that lists modules. A test starts only what it needs.
 | `health` | NVSentinel | yes | optional | - |
 | `nic` | dranet | - | yes | - |
 | `computeDomain` | IMEX support in the DRA driver | - | yes | - |
-| `agent` (on hold) | HolmesGPT | optional | - | - |
 
 Rules, enforced by the runner before anything is installed:
 
 - `gpuDra` and `gpuPlugin` are never both on.
-- `health` needs `gpuDra`. `agent` needs `monitoring`.
+- `health`, `nic` and `computeDomain` need `gpuDra`.
 - An experiment lists the modules it needs, and refuses to run if one is off.
 - One scenario runs at a time.
 
 | Scenario | GPU profile | Workers | Memory |
 |---|---|---|---|
 | `hgx` | h100 | 3 | 7.2 GiB peak, measured |
-| `hgx` with `agent` | h100 | 3 | about 9.2 GiB, calculated |
 | `rack` | gb300 | 3 | 3.8 GiB measured without optional modules |
 | `sharing` | h100 | 1 | 1.9 GiB, measured |
 
-The limit stays at 10 GiB. If `hgx` with `agent` goes over it, lower Holmes's limit first, then ask.
+The limit stays at 10 GiB.
 
 ## 3. Repository
 
@@ -54,9 +51,8 @@ The limit stays at 10 GiB. If `hgx` with `agent` goes over it, lower Holmes's li
 | `manifests/` | Our own Kubernetes objects: DeviceClass, scrapes, alerts, RBAC, policies |
 | `dashboards/` | Grafana dashboards |
 | `experiments/` | One file per experiment |
-| `runbooks/` | One folder per alert, written as a Holmes skill so people and the agent share it |
+| `runbooks/` | One page per alert |
 | `lab/` | The runner: a small typed Python package |
-| `tests/` | Scoring tests with recorded answers |
 | `docs/` | These documents |
 
 `results/` and `.env` are git-ignored.
@@ -69,7 +65,7 @@ The limit stays at 10 GiB. If `hgx` with `agent` goes over it, lower Holmes's li
 | yq, jq, gitleaks | 4.55.1, 1.8.2, 8.30.1 |
 | uv, Python, ruff, mypy, PyYAML | 0.14.0, 3.13.18, 0.17.8, 2.5.0, 6.0.5 (not yet used in a spike) |
 | Cilium, Mokka, GPU Operator | 1.20.6, 0.10.0, v26.7.3 |
-| Victoria stack, NVSentinel, dranet, Holmes | 0.102.0, v1.38.0, v1.5.0, 0.50.0 |
+| Victoria stack, NVSentinel, dranet | 0.102.0, v1.38.0, v1.5.0 |
 
 | Image we choose | Digest |
 |---|---|
@@ -111,7 +107,6 @@ expect:
   alerts: [GpuNodeQuarantined]
 recover: [{ctl: "reset"}]
 timeouts: {detect: 120, drain: 60, recover: 90}
-truth: {cause: gpu_thermal, blames_gpu: true}   # hidden from the agent
 ```
 
 | # | Experiment | Injection | Expected | Recovery | Spike |
@@ -143,24 +138,15 @@ The reset line is `GPU reset executed: <GPU UUID>, success: true`, written to `/
 - Turned off, because they cannot work on kind or have no use here: kube-proxy, etcd, scheduler and controller-manager scrapes, and the rules `NodeClockNotSynchronising`, `InfoInhibitor` and `GroupIterationReset`.
 - Grafana uses the built-in Prometheus data source. Logs are read through the VictoriaLogs UI, so nothing is downloaded at start.
 
-## 7. SRE agent and scoring
+## 7. SRE agent: removed for now
 
-**On hold since 2026-12-28, by the user's decision.** This section is kept so the work can resume without new planning.
-When it resumes: 7a needs no model, 7b does.
-
-- **Read-only.** Our own ServiceAccount, not the chart's, which can read logs everywhere. Bash, internet and remediation tools are off.
-- **Blind.** Holmes must not learn that the GPUs are simulated. A test asks for everything Holmes can reach and fails if it finds `mokka`, `mock`, `simulat` or `fake`. Two leaks are still open: some log lines, and node fields that show the cluster runs on kind.
-- **Answer format**, enforced by a JSON schema: cause class, node, GPU, evidence, recommended action, confidence.
-- **Cause classes:** `gpu_thermal`, `gpu_ecc`, `gpu_lost`, `gpu_xid`, `nvlink`, `multi_node`, `health_system`, `not_gpu`, `nothing_wrong`.
-- **Score by code:** cause class, node and GPU against the hidden truth. Experiments 0 and 8 are reported separately as false blame.
-- **Runs:** at least 3 per experiment, with and without runbooks. Report pass rate, time, cost, model and versions.
-- **Cost limit:** the run stops when it is reached. Token prices must be set in the model config, because Holmes reports 0 for unknown models. The limit is your decision, before 7b.
-- Log text is untrusted input. One scoring case has a log line that tells the agent what to answer.
+HolmesGPT was taken out on 2026-12-28 and may come back later. Nothing in the lab depends on it.
+The full design and its tasks are in git history: `git show 2105793:docs/plan.md`, sections 7, M7a and M7b. Tested settings are still in [spikes.md](spikes.md).
+To make a return easy, we keep three cheap habits: neutral node labels, no Mokka data in metrics or logs, and runbooks that do not mention the simulation.
 
 ## 8. Local CI
 
 `mise run ci`: secret scan, lint, clean `hgx`, experiments 0 to 8, teardown, results file.
-`mise run ci:agent`: the same with Holmes and scoring. On hold with milestone 7.
 
 It fails if any experiment fails, if memory goes over 10 GiB, or if anything is left behind. The report includes run time, peak memory and disk use.
 Expected time is about 45 minutes. This is an estimate from the spikes: 8 to build, 15 for the baseline, the rest for experiments. Milestone 5 measures it.
@@ -168,7 +154,7 @@ Expected time is about 45 minutes. This is an estimate from the spikes: 8 to bui
 ## 9. Security
 
 - Charts are pinned by version, and images we choose by digest.
-- The gateway settings live only in `.env`, which is git-ignored. They reach the cluster as a Secret and are never printed.
+- `.env` is git-ignored. The lab needs no secrets today.
 - `gitleaks` runs before every commit and in CI.
 - Each component we write has its own ServiceAccount with least privilege. Our namespaces get network policies.
 - No employer names, code, hostnames or diagrams.
@@ -336,8 +322,8 @@ Each milestone ends with a green test you can watch.
 
 **6.4 and 6.5 Runbooks, three alerts per task**
 - Goal: each alert has a runbook with meaning, checks, recovery and how to confirm.
-- Files: `runbooks/<alert>/SKILL.md` for three alerts, plus the matching alert file for the link
-- Read: Holmes `docs/reference/skills.md`. Do not mention the simulation, because the agent reads these
+- Files: `runbooks/<alert>.md` for three alerts, plus the matching alert file for the link
+- Read: spikes.md section 3. Do not mention the simulation
 - Proof: `mise run check runbooks`
 - Expected: every alert links to an existing runbook
 
@@ -346,44 +332,6 @@ Each milestone ends with a green test you can watch.
 - Files: `lab/ci.py`, `lab/checks.py`
 - Proof: `mise run ci`
 - Expected: nine passes
-
-### M7a. SRE agent, without a model. ON HOLD
-
-**7.1 Holmes, locked down**
-- Goal: Holmes runs with our own read-only access.
-- Files: `helmfile.yaml.gotmpl`, `values/holmes.yaml`, `manifests/holmes-rbac.yaml`, `manifests/netpol-holmes.yaml`, `lab/checks.py`
-- Read: spikes.md section 6 and "Holmes access"
-- Proof: `mise run check agent-access`
-- Expected: allowed and denied actions match the list in spikes.md. **Architect review**
-
-**7.2 Blind test**
-- Goal: prove that nothing Holmes can reach reveals the simulation.
-- Files: `lab/blind.py`, `values/victoria.yaml`, `lab/cli.py`
-- Read: spikes.md "Where the simulation leaks"
-- Proof: `mise run check blind`
-- Expected: 0 hits in Kubernetes objects, metrics, logs and runbooks. Node fields that only show kind are listed separately
-
-**7.3 Questions and scoring (milestone test)**
-- Goal: turn an answer into a score, tested with recorded answers.
-- Files: `lab/agent.py`, `lab/score.py`, `lab/answer.schema.json`, `tests/test_score.py`, `tests/answers.json`
-- Read: section 7 of this plan, Holmes `docs/reference/http-api.md`
-- Proof: `mise run test`
-- Expected: correct, wrong-cause, wrong-node, false-blame, invalid-JSON and injected-instruction answers all score as intended
-- Not included: calling a model
-
-### M7b. SRE agent, with a model. ON HOLD
-
-**7.4 First answer**
-- Goal: finish spike 6. Holmes answers one question using both metrics and logs.
-- Files: `.env.example`, `values/holmes.yaml`, `lab/cluster.py`
-- Proof: `mise run ask 01`
-- Expected: valid JSON, and the tool list shows a VictoriaMetrics and a VictoriaLogs call. The key appears in no output. **Architect review**
-
-**7.5 Agent CI (milestone test)**
-- Goal: `ci:agent` scores every experiment 3 times, with and without runbooks, and stops at the cost limit.
-- Files: `lab/ci.py`, `lab/agent.py`, `lab/score.py`, `mise.toml`
-- Proof: `mise run ci:agent`
-- Expected: a results table with pass rate, false blame, time and cost. A very low cost limit stops the run
 
 ### M8. `rack` and `sharing`
 
@@ -428,10 +376,8 @@ Each milestone ends with a green test you can watch.
 |---|---|
 | `GPUCluster` mode is experimental and may change | Pin the version. `check gpu` shows a break at once |
 | Mokka breaks things before 1.0, and fixes only the latest release | Upgrade in its own change, with `ci` as the gate |
-| `hgx` with Holmes is only 0.8 GiB under the limit | Measure in 7.4. Lower Holmes's limit first |
 | Each GPU node downloads the 2.86 GB DCGM image | Measure in M5. If it is too slow, add a local image cache as its own decision |
 | An injected Xid is visible to every kind cluster on the machine | Only one worker reads the kernel log. Do not run other GPU labs at the same time |
-| Holmes is on hold | M8 and M9 do not depend on it. The README says the agent part is not built |
 
 ## 12. Later, not now
 
@@ -439,6 +385,7 @@ Each milestone ends with a green test you can watch.
 |---|---|---|
 | Flux | Each helmfile release becomes a `HelmRelease` using the same values files, and modules become Kustomizations. The runner stops calling helmfile and waits for Flux | Values and manifests are plain files, with no logic in the runner |
 | Public repository with signed artifacts | Full history scan, licence, signed OCI artifacts for manifests, and a check of every simulated claim | Pins, digests, secret scan, no private names |
+| SRE agent (HolmesGPT) | One more module and a scoring step | The earlier design, tested access rules, and the three habits in section 7 |
 | Hosted CI | A workflow that calls `mise run ci`. Needs a runner with about 10 GiB free and enough disk. Kernel-log tests must be tried there first | One command, no Mac-only steps in the lab |
 | Real GPU nodes | Turn Mokka off, turn the real driver on, and review AICR again | Mokka is one release, used only by the core module |
 
@@ -448,4 +395,4 @@ Each milestone ends with a green test you can watch.
 |---|---|
 | 2026-12-28 | Plan approved. Local commits after each reviewed task, no pushes |
 | 2026-12-28 | mise upgraded, because 2026.11.9 from Homebrew could not verify tool signatures |
-| 2026-12-28 | Holmes is on hold. Before it resumes: choose the model source and a cost limit per run |
+| 2026-12-28 | HolmesGPT removed for now. If it returns: choose the model source and a cost limit first |

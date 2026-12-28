@@ -17,7 +17,7 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 | 9 | NVLink errors raise an alert only | NVSentinel does not act on them. The exporter can expose the counters | Custom cordon rule: more than the brief asks |
 | 10 | `sharing` uses the device plugin, never on a node that uses DRA | MIG and allocation-aware memory do not work through DRA on Mokka | Dropping the scenario |
 | 11 | `aicr validate` is not used | It mostly checks for AICR's own install | - |
-| 12 | Holmes is on hold (milestone 7) | User's decision. No model source has been chosen | A local model on this 16 GB Mac: only about 3 GB would be left for it |
+| 12 | HolmesGPT is removed for now (milestone 7) | User's decision. It may return later | A local model on this 16 GB Mac: only about 3 GB would be left for it |
 
 ## Kept from the brief
 
@@ -27,7 +27,7 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 | Cilium with kube-proxy replacement | Tested on Kubernetes 1.37.0 |
 | One helmfile that we own, run by `mise`. No Flux, no hosted CI | Tested on `sharing`. Rendered for `hgx` and `rack` |
 | Mokka, latest release, pinned | 0.10.0 |
-| NVSentinel acts, Holmes explains and never changes the cluster | Access limits tested |
+| NVSentinel detects, cordons, drains and recovers | Tested |
 | VictoriaMetrics, VictoriaLogs, Grafana. No Prometheus server, no Loki | One chart covers all of it |
 | The stack fits in 10 GiB | Kept, although more memory was offered. It fits |
 | vGPU, Confidential Computing, InfiniBand fabric tools: no | None is needed by an experiment |
@@ -39,7 +39,6 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 | Kubernetes 1.37.0 | No kind image for 1.38 was found. 1.38 is the next upgrade |
 | Faults are injected only with `nvml-mock-ctl`, never through Helm | Changing Mokka through Helm restarts the GPU stack |
 | One worker reads the kernel log | All kind nodes share one kernel, so others would see the same Xid |
-| Neutral node label `gpu-pool`, and kubelet `nodeStatusMaxImages: 0` | Holmes must not see that the GPUs are simulated |
-| The experiment runner is one small typed Python program, run by `uv` | It needs timeouts, YAML and JSON scoring. Bash would be harder to test |
-| Scores come from code, not from a second model | Required by the brief, and repeatable |
+| Neutral node label `gpu-pool`, and kubelet `nodeStatusMaxImages: 0` | Cheap now, and needed if an agent is ever tested here |
+| The experiment runner is one small typed Python program, run by `uv` | It needs timeouts, YAML and JSON. Bash would be harder to test |
 | No Alertmanager | Tests read alert state from VictoriaMetrics. Nobody is paged by a lab |
