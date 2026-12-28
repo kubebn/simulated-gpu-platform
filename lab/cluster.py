@@ -27,6 +27,13 @@ MONITORING_MODULE_MANIFESTS: dict[str, tuple[Path, ...]] = {
     "gpuDra": (MANIFESTS / "scrapes-gpu.yaml", MANIFESTS / "alerts-gpu.yaml"),
     "health": (MANIFESTS / "scrapes-health.yaml",),
 }
+# Grafana's dashboard sidecar loads every ConfigMap with this label; a file needs its module to be on.
+DASHBOARDS = REPO_ROOT / "dashboards"
+DASHBOARD_MODULES: dict[Path, str | None] = {
+    DASHBOARDS / "gpu.json": "gpuDra",
+    DASHBOARDS / "faults.json": None,
+}
+DASHBOARD_LABEL = "grafana_dashboard=1"
 MONITORING_TIMEOUT = "600s"
 # The operator creates the workloads of these resources after the chart is installed.
 MONITORING_CUSTOM_RESOURCES = ("vmsingle/vm", "vmagent/vm", "vmalert/vm", "vlagent/vm")
@@ -138,6 +145,17 @@ def wait_for_monitoring(scenario: str, loaded: Scenario) -> None:
         kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={nodes}", *target])
 
 
+def load_dashboards(scenario: str, loaded: Scenario) -> None:
+    for dashboard, module in DASHBOARD_MODULES.items():
+        if module is None or getattr(loaded.modules, module):
+            name = f"dashboard-{dashboard.stem}"
+            target = ["-n", MONITORING_NAMESPACE]
+            kubectl_in_lab(
+                scenario, ["create", "configmap", name, *target, f"--from-file={dashboard.name}={dashboard}"]
+            )
+            kubectl_in_lab(scenario, ["label", "configmap", name, *target, DASHBOARD_LABEL])
+
+
 def install_and_wait(scenario: str, loaded: Scenario) -> None:
     run_command(
         ["helmfile", "--environment", scenario, *modules_state_values(loaded), "sync"], tool_env(scenario)
@@ -145,6 +163,7 @@ def install_and_wait(scenario: str, loaded: Scenario) -> None:
     kubectl_in_lab(scenario, ["wait", "--for=condition=Ready", "node", "--all", "--timeout=180s"])
     if loaded.modules.monitoring:
         wait_for_monitoring(scenario, loaded)
+        load_dashboards(scenario, loaded)
     if loaded.modules.gpuDra:
         wait_for_gpu_operator(scenario)
 

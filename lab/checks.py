@@ -2,6 +2,7 @@ from collections.abc import Callable
 
 from lab.checks_alerts import check_alerts
 from lab.checks_core import check_core
+from lab.checks_dashboards import check_dashboards
 from lab.checks_gpu import check_gpu
 from lab.checks_mokka import check_mokka
 from lab.checks_monitoring import check_monitoring
@@ -19,6 +20,7 @@ CHECKS: dict[str, Callable[[Lab], bool]] = {
     "gpu": check_gpu,
     "monitoring": check_monitoring,
     "alerts": check_alerts,
+    "dashboards": check_dashboards,
 }
 
 
