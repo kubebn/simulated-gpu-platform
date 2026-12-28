@@ -1,0 +1,20 @@
+[project]
+name = "gpu-lab"
+version = "0.1.0"
+requires-python = "==3.13.*"
+dependencies = ["PyYAML==6.0.5"]
+
+[dependency-groups]
+dev = ["ruff==0.17.8", "mypy==2.5.0", "types-PyYAML==6.0.12.20261226"]
+
+[tool.uv]
+package = false
+
+[tool.mypy]
+strict = true
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ANN", "RET", "SIM"]
