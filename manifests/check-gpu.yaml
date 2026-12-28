@@ -1,0 +1,56 @@
+# stage=first is applied and waited for before stage=second, see lab/checks.py.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: check-gpu
+  labels: {stage: first}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: one-gpu
+  namespace: check-gpu
+  labels: {stage: first}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: smi
+      image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {nvidia.com/gpu: 1}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpus
+  namespace: check-gpu
+  labels: {stage: second}
+spec:
+  replicas: 25
+  selector:
+    matchLabels: {app: gpus}
+  template:
+    metadata:
+      labels: {app: gpus}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {nvidia.com/gpu: 1}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}

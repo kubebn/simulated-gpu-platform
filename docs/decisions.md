@@ -40,6 +40,7 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 | Decision | Reason |
 |---|---|
 | Kubernetes 1.37.0 | No kind image for 1.38 was found. 1.38 is the next upgrade |
+| The network check allows 10 s for all pods to answer, but no failed request | Measured: in 16 of 40 tries a Ready pod got its first traffic up to 1.2 s late. No request failed |
 | Faults are injected only with `nvml-mock-ctl`, never through Helm | Changing Mokka through Helm restarts the GPU stack |
 | One worker reads the kernel log | All kind nodes share one kernel, so others would see the same Xid |
 | Neutral node label `gpu-pool`, and kubelet `nodeStatusMaxImages: 0` | Cheap now, and needed if an agent is ever tested here |
