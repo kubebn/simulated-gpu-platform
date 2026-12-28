@@ -1,0 +1,60 @@
+fullnameOverride: vm
+# GPU nodes get drained in experiments, so everything except the per-node agents runs on the control plane.
+victoria-metrics-operator:
+  nodeSelector: &cp {node-role.kubernetes.io/control-plane: ""}
+  tolerations: &tol [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+vmsingle:
+  spec: {retentionPeriod: 1d, nodeSelector: *cp, tolerations: *tol, storage: {resources: {requests: {storage: 2Gi}}}, resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 768Mi}}}
+vlsingle:
+  enabled: true
+  spec: {retentionPeriod: 1d, nodeSelector: *cp, tolerations: *tol, storage: {resources: {requests: {storage: 2Gi}}}, resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}}
+# The log collector runs on every node. The logs of namespace mokka are dropped: they are simulator noise.
+vlagent:
+  enabled: true
+  spec: {tolerations: [{operator: Exists}], resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}, k8sCollector: {excludeFilter: 'kubernetes.pod_namespace:=mokka'}}
+# Metrics of namespace mokka and of containers with the nvml-mock image are dropped: they are simulator noise.
+vmagent:
+  spec: {scrapeInterval: 15s, nodeSelector: *cp, tolerations: *tol, resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}, inlineRelabelConfig: [{action: drop, source_labels: [namespace], regex: mokka}, {action: drop, source_labels: [image], regex: .*nvml-mock.*}]}
+# Nothing receives alerts, so the notifier is a blackhole instead of an Alertmanager.
+vmalert:
+  spec: {evaluationInterval: 15s, nodeSelector: *cp, tolerations: *tol, extraArgs: {notifier.blackhole: "true"}, resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}}
+alertmanager: {enabled: false}
+# vmalert reads metrics and logs through this proxy (it exists because vlsingle is on), so it is needed and pinned.
+internal:
+  vmauth:
+    spec: {nodeSelector: *cp, tolerations: *tol}
+# The job that downloads dashboards and rules after the install must not leave a pod on a GPU node.
+syncJob: {nodeSelector: *cp, tolerations: *tol}
+# Only the built-in Prometheus data source: Grafana then downloads no plugin at start.
+grafana:
+  nodeSelector: *cp
+  tolerations: *tol
+defaultDatasources:
+  victoriametrics: {datasources: [{name: VictoriaMetrics, type: prometheus, access: proxy, uid: VictoriaMetrics, isDefault: true}]}
+  victorialogs: {datasources: []}
+kube-state-metrics: {nodeSelector: *cp, tolerations: *tol}
+# kind runs these control plane components without a usable metrics endpoint.
+kubeProxy: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeControllerManager: {enabled: false}
+# The default relabelling copies every node label onto the kubelet series. NFD adds about 60 labels
+# and VictoriaMetrics silently drops series with too many labels, so the labelmap is left out.
+kubelet:
+  vmScrape:
+    spec:
+      relabelConfigs:
+        - sourceLabels:
+            - __metrics_path__
+          targetLabel: metrics_path
+        - targetLabel: job
+          replacement: kubelet
+# These rules fire on a healthy kind cluster.
+defaultRules:
+  rules:
+    NodeClockNotSynchronising:
+      enabled: false
+    InfoInhibitor:
+      enabled: false
+    GroupIterationReset:
+      enabled: false

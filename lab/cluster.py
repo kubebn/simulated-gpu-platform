@@ -20,6 +20,13 @@ GPU_DAEMONSETS = (
     "nvidia-dcgm-dra",
     "nvidia-dcgm-exporter-dra",
 )
+MONITORING_NAMESPACE = "monitoring"
+MONITORING_MANIFEST = REPO_ROOT / "manifests" / "scrapes.yaml"
+MONITORING_TIMEOUT = "600s"
+# The operator creates the workloads of these resources after the chart is installed.
+MONITORING_CUSTOM_RESOURCES = ("vmsingle/vm", "vmagent/vm", "vmalert/vm", "vlagent/vm")
+# vlsingle reports no status, so its Deployment is waited for instead.
+VLSINGLE_DEPLOYMENT = "deployment/vlsingle-vm"
 
 
 class UnknownScenarioError(LabError):
@@ -97,11 +104,39 @@ def wait_for_gpu_operator(scenario: str) -> None:
         kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={workers}", *target])
 
 
+def wait_for_monitoring(scenario: str) -> None:
+    kubectl_in_lab(scenario, ["apply", "-f", str(MONITORING_MANIFEST)])
+    for resource in MONITORING_CUSTOM_RESOURCES:
+        target = [resource, "-n", MONITORING_NAMESPACE, f"--timeout={MONITORING_TIMEOUT}"]
+        kubectl_in_lab(scenario, ["wait", "--for=create", *target])
+        kubectl_in_lab(scenario, ["wait", "--for=jsonpath={.status.updateStatus}=operational", *target])
+    vlsingle = [VLSINGLE_DEPLOYMENT, "-n", MONITORING_NAMESPACE, f"--timeout={MONITORING_TIMEOUT}"]
+    kubectl_in_lab(scenario, ["wait", "--for=create", *vlsingle])
+    # The workloads exist now, so the lists below are complete.
+    kinds = "deployments,statefulsets"
+    for workload in kubectl_in_lab(
+        scenario, ["get", kinds, "-n", MONITORING_NAMESPACE, "-o", "name"]
+    ).split():
+        kubectl_in_lab(
+            scenario,
+            ["rollout", "status", workload, "-n", MONITORING_NAMESPACE, f"--timeout={MONITORING_TIMEOUT}"],
+        )
+    # rollout status accepts a DaemonSet that has no pods yet, so wait for one pod on every node.
+    nodes = worker_count(scenario) + 1
+    for daemonset in kubectl_in_lab(
+        scenario, ["get", "daemonsets", "-n", MONITORING_NAMESPACE, "-o", "name"]
+    ).split():
+        target = [daemonset, "-n", MONITORING_NAMESPACE, f"--timeout={MONITORING_TIMEOUT}"]
+        kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={nodes}", *target])
+
+
 def install_and_wait(scenario: str, loaded: Scenario) -> None:
     run_command(
         ["helmfile", "--environment", scenario, *modules_state_values(loaded), "sync"], tool_env(scenario)
     )
     kubectl_in_lab(scenario, ["wait", "--for=condition=Ready", "node", "--all", "--timeout=180s"])
+    if loaded.modules.monitoring:
+        wait_for_monitoring(scenario)
     if loaded.modules.gpuDra:
         wait_for_gpu_operator(scenario)
 

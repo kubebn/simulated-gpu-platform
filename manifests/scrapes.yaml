@@ -1,0 +1,15 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: {name: dcgm-exporter, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [gpu-operator]}
+  selector: {matchLabels: {app: nvidia-dcgm-exporter-dra}}
+  podMetricsEndpoints: [{targetPort: 9400, honorLabels: false}]
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: {name: nvsentinel, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [nvsentinel]}
+  selector: {matchLabels: {app.kubernetes.io/instance: nvsentinel}}
+  podMetricsEndpoints: [{targetPort: 2112}]
