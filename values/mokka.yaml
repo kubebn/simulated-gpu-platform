@@ -1,0 +1,6 @@
+# Without this every node reports the same GPU UUIDs.
+identity: {derive: node}
+# Injected Xids reach the kernel log, as with a real driver.
+nodeAgent: {kernelLog: {enabled: true}}
+# Label of the DRA plugin the GPU Operator creates; gives the GPUs their PCI root and NUMA node.
+nri: {hostSys: {pciDiscovery: {podSelectors: [{matchLabels: {app: nvidia-dra-driver-kubelet-plugin}}]}}}

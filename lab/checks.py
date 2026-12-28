@@ -1,10 +1,30 @@
-import json
-import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
 
-from lab.cluster import CommandError, run_command, run_kind, tool_env
+import yaml
+
+from lab.cluster import CommandError, scenario_config
+from lab.kube import (
+    JsonObject,
+    Lab,
+    UnexpectedJsonError,
+    as_int,
+    as_list,
+    as_object,
+    as_str,
+    docker_exec,
+    field,
+    find_lab,
+    item_name,
+    kubectl,
+    kubectl_json,
+    list_items,
+    node_internal_ip,
+    node_names,
+    node_ready,
+    nodes,
+    pod_node,
+)
 from lab.scenario import REPO_ROOT, LabError
 
 NAMESPACE = "check-core"
@@ -13,23 +33,15 @@ WEB_REPLICAS = 3
 REQUEST_COUNT = 30
 KUBE_PROXY_REPLACEMENT = re.compile(r"^KubeProxyReplacement:\s+True\b", re.MULTILINE)
 
-JsonObject = dict[str, object]
-
-
-class NoClusterError(LabError):
-    pass
-
-
-class MultipleClustersError(LabError):
-    pass
-
-
-class NamespaceExistsError(LabError):
-    pass
-
-
-class UnexpectedJsonError(LabError):
-    pass
+MOKKA_NAMESPACE = "mokka"
+MOKKA_SELECTOR = "app.kubernetes.io/name=nvml-mock"
+MOKKA_CONTAINER = "node-agent"
+MOKKA_KMSG_ENV = "MOCK_NVML_KMSG"
+GPU_POOL_LABEL = "gpu-pool"
+CONTROL_PLANE_LABEL = "node-role.kubernetes.io/control-plane"
+GPUS_PER_NODE = 8
+GPU_MODEL = "H100"
+GPU_UUID = re.compile(r"\(UUID: (GPU-[0-9a-fA-F-]+)\)")
 
 
 class UnknownCheckError(LabError):
@@ -40,120 +52,16 @@ class CheckFailedError(LabError):
     pass
 
 
-@dataclass(frozen=True)
-class Lab:
-    scenario: str
-
-    @property
-    def context(self) -> str:
-        return f"kind-{self.scenario}"
-
-    @property
-    def control_plane(self) -> str:
-        return f"{self.scenario}-control-plane"
+class NamespaceExistsError(LabError):
+    pass
 
 
-def running_scenarios() -> list[str]:
-    scenarios = sorted(path.stem for path in (REPO_ROOT / "clusters").glob("*.yaml"))
-    existing = run_kind(["get", "clusters"]).split()
-    return [scenario for scenario in scenarios if scenario in existing]
-
-
-def find_lab() -> Lab:
-    running = running_scenarios()
-    if not running:
-        raise NoClusterError("no lab cluster is running; start one with: mise run up <scenario>")
-    if len(running) > 1:
-        raise MultipleClustersError(f"more than one lab cluster is running: {running}; keep only one")
-    return Lab(running[0])
-
-
-def kubectl(lab: Lab, args: list[str]) -> str:
-    return run_command(["kubectl", "--context", lab.context, *args], tool_env(lab.scenario))
-
-
-def docker_exec(node: str, args: list[str]) -> str:
-    return run_command(["docker", "exec", node, *args], os.environ)
-
-
-def kubectl_json(lab: Lab, args: list[str]) -> JsonObject:
-    text = kubectl(lab, [*args, "-o", "json"])
-    document = json.loads(text)
-    if not isinstance(document, dict):
-        raise UnexpectedJsonError(f"kubectl {' '.join(args)} returned non-object JSON: {text}")
-    return document
-
-
-def as_object(value: object, where: str) -> JsonObject:
-    if not isinstance(value, dict):
-        raise UnexpectedJsonError(f"{where}: expected an object, got {value!r}")
-    return value
-
-
-def as_list(value: object, where: str) -> list[object]:
-    if not isinstance(value, list):
-        raise UnexpectedJsonError(f"{where}: expected a list, got {value!r}")
-    return value
-
-
-def as_str(value: object, where: str) -> str:
-    if not isinstance(value, str):
-        raise UnexpectedJsonError(f"{where}: expected a string, got {value!r}")
-    return value
-
-
-def as_int(value: object, where: str) -> int:
-    if not isinstance(value, int):
-        raise UnexpectedJsonError(f"{where}: expected an integer, got {value!r}")
-    return value
-
-
-def list_items(document: JsonObject) -> list[JsonObject]:
-    return [as_object(item, "items[]") for item in as_list(document.get("items"), "items")]
-
-
-def field(obj: JsonObject, *path: str) -> object:
-    value: object = obj
-    for key in path:
-        value = as_object(value, ".".join(path)).get(key)
-    return value
-
-
-def item_name(item: JsonObject) -> str:
-    return as_str(field(item, "metadata", "name"), "metadata.name")
-
-
-def nodes(lab: Lab) -> list[JsonObject]:
-    return list_items(kubectl_json(lab, ["get", "nodes"]))
-
-
-def node_names(lab: Lab) -> list[str]:
-    return [item_name(node) for node in nodes(lab)]
-
-
-def node_ready(node: JsonObject) -> bool:
-    conditions = as_list(field(node, "status", "conditions"), "status.conditions")
-    for condition in conditions:
-        entry = as_object(condition, "status.conditions[]")
-        if entry.get("type") == "Ready":
-            return entry.get("status") == "True"
-    return False
-
-
-def node_internal_ip(node: JsonObject) -> str:
-    for address in as_list(field(node, "status", "addresses"), "status.addresses"):
-        entry = as_object(address, "status.addresses[]")
-        if entry.get("type") == "InternalIP":
-            return as_str(entry.get("address"), "status.addresses[].address")
-    raise UnexpectedJsonError(f"node {item_name(node)} has no InternalIP")
+class ClusterConfigError(LabError):
+    pass
 
 
 def web_pods(lab: Lab) -> list[JsonObject]:
     return list_items(kubectl_json(lab, ["get", "pods", "-n", NAMESPACE, "-l", "app=web"]))
-
-
-def pod_node(pod: JsonObject) -> str:
-    return as_str(field(pod, "spec", "nodeName"), "spec.nodeName")
 
 
 def web_node_port(lab: Lab) -> int:
@@ -237,6 +145,138 @@ def check_pods_spread(lab: Lab) -> None:
         raise CheckFailedError(f"expected {WEB_REPLICAS} pods on different nodes: {placement}")
 
 
+def expected_worker_count(lab: Lab) -> int:
+    config = scenario_config(lab.scenario)
+    document = yaml.safe_load(config.read_text())
+    entries = as_list(field(as_object(document, str(config)), "nodes"), f"{config}: nodes")
+    return sum(1 for entry in entries if as_object(entry, f"{config}: nodes[]").get("role") == "worker")
+
+
+def mokka_pods(lab: Lab) -> list[JsonObject]:
+    return list_items(kubectl_json(lab, ["get", "pods", "-n", MOKKA_NAMESPACE, "-l", MOKKA_SELECTOR]))
+
+
+def pod_ready(pod: JsonObject) -> bool:
+    conditions = as_list(field(pod, "status", "conditions"), "status.conditions")
+    for condition in conditions:
+        entry = as_object(condition, "status.conditions[]")
+        if entry.get("type") == "Ready":
+            return entry.get("status") == "True"
+    return False
+
+
+def node_labels(node: JsonObject) -> JsonObject:
+    return as_object(field(node, "metadata", "labels"), "metadata.labels")
+
+
+def gpu_listing(lab: Lab, pod: JsonObject) -> list[str]:
+    output = kubectl(
+        lab,
+        ["exec", "-n", MOKKA_NAMESPACE, item_name(pod), "-c", MOKKA_CONTAINER, "--", "nvidia-smi", "-L"],
+    )
+    return [line for line in output.splitlines() if line.strip()]
+
+
+def check_mokka_pods(lab: Lab) -> None:
+    workers = expected_worker_count(lab)
+    labelled = sorted(item_name(node) for node in nodes(lab) if GPU_POOL_LABEL in node_labels(node))
+    control_plane = sorted(item_name(node) for node in nodes(lab) if CONTROL_PLANE_LABEL in node_labels(node))
+    placement: dict[str, list[JsonObject]] = {}
+    for pod in mokka_pods(lab):
+        placement.setdefault(pod_node(pod), []).append(pod)
+    problems: list[str] = []
+    if len(labelled) != workers:
+        problems.append(f"{len(labelled)} nodes have label {GPU_POOL_LABEL}, expected {workers}: {labelled}")
+    for node in labelled:
+        pods = placement.get(node, [])
+        if len(pods) != 1:
+            problems.append(f"{node}: {len(pods)} Mokka pods, expected 1")
+        elif not pod_ready(pods[0]):
+            problems.append(f"{node}: Mokka pod {item_name(pods[0])} is not Ready")
+    unexpected = sorted(node for node in placement if node not in labelled)
+    if unexpected:
+        problems.append(f"Mokka pods on nodes without label {GPU_POOL_LABEL}: {unexpected}")
+    on_control_plane = sorted(node for node in control_plane if node in placement)
+    if on_control_plane:
+        problems.append(f"Mokka pods on the control plane: {on_control_plane}")
+    if problems:
+        raise CheckFailedError("; ".join(problems))
+
+
+def check_mokka_gpu_list(lab: Lab) -> None:
+    pods = mokka_pods(lab)
+    if not pods:
+        raise CheckFailedError("no Mokka pods")
+    problems: list[str] = []
+    for pod in pods:
+        lines = gpu_listing(lab, pod)
+        wrong_model = [line for line in lines if GPU_MODEL not in line]
+        if len(lines) != GPUS_PER_NODE or wrong_model:
+            problems.append(
+                f"{pod_node(pod)}: {len(lines)} GPUs, expected {GPUS_PER_NODE} of {GPU_MODEL}; "
+                f"lines without {GPU_MODEL}: {wrong_model}"
+            )
+    if problems:
+        raise CheckFailedError("; ".join(problems))
+
+
+def check_mokka_unique_uuids(lab: Lab) -> None:
+    expected = expected_worker_count(lab) * GPUS_PER_NODE
+    uuids: list[str] = []
+    for pod in mokka_pods(lab):
+        for line in gpu_listing(lab, pod):
+            match = GPU_UUID.search(line)
+            if match is None:
+                raise CheckFailedError(f"{pod_node(pod)}: no GPU UUID in nvidia-smi line {line!r}")
+            uuids.append(match.group(1))
+    if len(uuids) != expected or len(set(uuids)) != expected:
+        raise CheckFailedError(
+            f"expected {expected} different UUIDs, got {len(uuids)} with {len(set(uuids))} different"
+        )
+
+
+def container_env(daemonset: JsonObject, container_name: str) -> dict[str, str]:
+    spec = as_object(field(daemonset, "spec", "template", "spec"), "spec.template.spec")
+    # node-agent is a sidecar declared under initContainers.
+    containers = [
+        *as_list(spec.get("initContainers"), "spec.template.spec.initContainers"),
+        *as_list(spec.get("containers"), "spec.template.spec.containers"),
+    ]
+    for container in containers:
+        entry = as_object(container, "containers[]")
+        if entry.get("name") == container_name:
+            env = as_list(entry.get("env"), f"container {container_name} env")
+            items = [as_object(item, "env[]") for item in env]
+            return {
+                as_str(item.get("name"), "env[].name"): as_str(item.get("value", ""), "env[].value")
+                for item in items
+            }
+    raise UnexpectedJsonError(f"DaemonSet {item_name(daemonset)} has no container {container_name}")
+
+
+def pod_daemonset_name(pod: JsonObject) -> str:
+    owners = as_list(field(pod, "metadata", "ownerReferences"), "metadata.ownerReferences")
+    owner = as_object(owners[0], "metadata.ownerReferences[0]")
+    if owner.get("kind") != "DaemonSet":
+        raise UnexpectedJsonError(f"pod {item_name(pod)} is not owned by a DaemonSet: {owner}")
+    return as_str(owner.get("name"), "metadata.ownerReferences[0].name")
+
+
+def check_mokka_kernel_log(lab: Lab) -> None:
+    pods = mokka_pods(lab)
+    if not pods:
+        raise CheckFailedError("no Mokka pods")
+    problems: list[str] = []
+    for pod in pods:
+        name = pod_daemonset_name(pod)
+        daemonset = kubectl_json(lab, ["get", "daemonset", name, "-n", MOKKA_NAMESPACE])
+        value = container_env(daemonset, MOKKA_CONTAINER).get(MOKKA_KMSG_ENV, "")
+        if not value:
+            problems.append(f"{pod_node(pod)}: DaemonSet {name} has no value for {MOKKA_KMSG_ENV}")
+    if problems:
+        raise CheckFailedError("; ".join(problems))
+
+
 CORE_CHECKS: list[tuple[str, Callable[[Lab], None]]] = [
     ("all nodes Ready", check_nodes_ready),
     ("no kube-proxy DaemonSet", check_no_kube_proxy),
@@ -245,6 +285,13 @@ CORE_CHECKS: list[tuple[str, Callable[[Lab], None]]] = [
     (f"DNS and ClusterIP: {REQUEST_COUNT} requests reach all {WEB_REPLICAS} pods", check_dns_and_cluster_ip),
     ("NodePort answers on every node", check_node_port),
     (f"{WEB_REPLICAS} web pods on different nodes", check_pods_spread),
+]
+
+MOKKA_CHECKS: list[tuple[str, Callable[[Lab], None]]] = [
+    ("one Ready Mokka pod on every gpu-pool node, none on the control plane", check_mokka_pods),
+    (f"nvidia-smi -L lists {GPUS_PER_NODE} {GPU_MODEL} GPUs in every Mokka pod", check_mokka_gpu_list),
+    ("all GPU UUIDs are different across nodes", check_mokka_unique_uuids),
+    (f"kernel log enabled ({MOKKA_KMSG_ENV} set) on every Mokka DaemonSet", check_mokka_kernel_log),
 ]
 
 
@@ -286,7 +333,11 @@ def check_core(lab: Lab) -> bool:
         delete_namespace(lab)
 
 
-CHECKS: dict[str, Callable[[Lab], bool]] = {"core": check_core}
+def check_mokka(lab: Lab) -> bool:
+    return run_checks(lab, MOKKA_CHECKS)
+
+
+CHECKS: dict[str, Callable[[Lab], bool]] = {"core": check_core, "mokka": check_mokka}
 
 
 def run(name: str) -> bool:
