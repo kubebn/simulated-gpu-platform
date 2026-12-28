@@ -1,13 +1,25 @@
 import dataclasses
 import os
 import re
-import subprocess
-from collections.abc import Mapping
 from pathlib import Path
 
+import yaml
+
+from lab import cache
+from lab.command import CommandError, run_command
 from lab.scenario import REPO_ROOT, LabError, Scenario, load_scenario, validate, without
 
 SCENARIO_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
+DEVICECLASS_MANIFEST = REPO_ROOT / "manifests" / "deviceclass.yaml"
+GPU_OPERATOR_NAMESPACE = "gpu-operator"
+GPU_CLUSTER = "gpucluster/gpu-cluster"
+GPU_CLUSTER_TIMEOUT = "600s"
+GPU_DAEMONSETS = (
+    "nvidia-dra-driver-kubelet-plugin",
+    "nvidia-dra-validator",
+    "nvidia-dcgm-dra",
+    "nvidia-dcgm-exporter-dra",
+)
 
 
 class UnknownScenarioError(LabError):
@@ -15,10 +27,6 @@ class UnknownScenarioError(LabError):
 
 
 class ClusterExistsError(LabError):
-    pass
-
-
-class CommandError(LabError):
     pass
 
 
@@ -33,17 +41,13 @@ def scenario_config(scenario: str) -> Path:
     return config
 
 
+def worker_count(scenario: str) -> int:
+    document = yaml.safe_load(scenario_config(scenario).read_text())
+    return sum(1 for node in document["nodes"] if node["role"] == "worker")
+
+
 def kubeconfig_path(scenario: str) -> Path:
     return REPO_ROOT / ".kube" / f"{scenario}.config"
-
-
-def run_command(command: list[str], env: Mapping[str, str]) -> str:
-    # cwd is the repo root because the cluster configs and helmfile use repo-relative paths.
-    result = subprocess.run(command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False)
-    output = result.stdout + result.stderr
-    if result.returncode != 0:
-        raise CommandError(f"{' '.join(command)} exited with {result.returncode}:\n{output}")
-    return result.stdout
 
 
 def run_kind(args: list[str]) -> str:
@@ -51,7 +55,14 @@ def run_kind(args: list[str]) -> str:
 
 
 def tool_env(scenario: str) -> dict[str, str]:
-    return {**os.environ, "KUBECONFIG": str(kubeconfig_path(scenario))}
+    # helmfile registers its repositories in the Helm config; keep them out of the user's global one.
+    helm_dir = REPO_ROOT / ".kube" / "helm"
+    return {
+        **os.environ,
+        "KUBECONFIG": str(kubeconfig_path(scenario)),
+        "HELM_REPOSITORY_CONFIG": str(helm_dir / "repositories.yaml"),
+        "HELM_REPOSITORY_CACHE": str(helm_dir / "cache"),
+    }
 
 
 def cluster_exists(scenario: str) -> bool:
@@ -66,22 +77,33 @@ def modules_state_values(scenario: Scenario) -> list[str]:
     return args
 
 
-def install_and_wait(scenario: str, loaded: Scenario) -> None:
-    env = tool_env(scenario)
-    run_command(["helmfile", "--environment", scenario, *modules_state_values(loaded), "sync"], env)
-    run_command(
-        [
-            "kubectl",
-            "--context",
-            f"kind-{scenario}",
-            "wait",
-            "--for=condition=Ready",
-            "node",
-            "--all",
-            "--timeout=180s",
-        ],
-        env,
+def kubectl_in_lab(scenario: str, args: list[str]) -> str:
+    return run_command(["kubectl", "--context", f"kind-{scenario}", *args], tool_env(scenario))
+
+
+def wait_for_gpu_operator(scenario: str) -> None:
+    kubectl_in_lab(scenario, ["apply", "-f", str(DEVICECLASS_MANIFEST)])
+    # The GPUCluster comes from the chart, but its status is filled in by the operator later.
+    kubectl_in_lab(scenario, ["wait", "--for=create", GPU_CLUSTER, f"--timeout={GPU_CLUSTER_TIMEOUT}"])
+    kubectl_in_lab(
+        scenario,
+        ["wait", "--for=jsonpath={.status.state}=ready", GPU_CLUSTER, f"--timeout={GPU_CLUSTER_TIMEOUT}"],
     )
+    # rollout status accepts a DaemonSet that has no pods yet, so wait for the real number of workers.
+    workers = worker_count(scenario)
+    for daemonset in GPU_DAEMONSETS:
+        target = [f"daemonset/{daemonset}", "-n", GPU_OPERATOR_NAMESPACE, f"--timeout={GPU_CLUSTER_TIMEOUT}"]
+        kubectl_in_lab(scenario, ["wait", "--for=create", *target])
+        kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={workers}", *target])
+
+
+def install_and_wait(scenario: str, loaded: Scenario) -> None:
+    run_command(
+        ["helmfile", "--environment", scenario, *modules_state_values(loaded), "sync"], tool_env(scenario)
+    )
+    kubectl_in_lab(scenario, ["wait", "--for=condition=Ready", "node", "--all", "--timeout=180s"])
+    if loaded.modules.gpuDra:
+        wait_for_gpu_operator(scenario)
 
 
 def up(scenario: str, without_modules: tuple[str, ...]) -> None:
@@ -105,6 +127,7 @@ def up(scenario: str, without_modules: tuple[str, ...]) -> None:
         ]
     )
     try:
+        cache.ensure_running()
         install_and_wait(scenario, loaded)
     except CommandError as error:
         raise ClusterSetupError(

@@ -1,0 +1,9 @@
+# The operator's own DeviceClass sets no extendedResourceName, so without this one
+# pods asking for nvidia.com/gpu stay Pending.
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata: {name: gpu-extended-resource}
+spec:
+  extendedResourceName: nvidia.com/gpu
+  selectors:
+    - cel: {expression: "device.driver == 'gpu.nvidia.com' && device.attributes['gpu.nvidia.com'].type == 'gpu'"}

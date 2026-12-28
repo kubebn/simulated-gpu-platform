@@ -2,7 +2,8 @@ import json
 import os
 from dataclasses import dataclass
 
-from lab.cluster import run_command, run_kind, tool_env
+from lab.cluster import run_kind, tool_env
+from lab.command import run_command
 from lab.scenario import REPO_ROOT, LabError
 
 JsonObject = dict[str, object]

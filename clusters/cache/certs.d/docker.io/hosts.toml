@@ -1,0 +1,6 @@
+# No upstream fallback: a broken cache must be visible.
+server = "http://lab-cache:5000/v2/docker.io"
+
+[host."http://lab-cache:5000/v2/docker.io"]
+capabilities = ["pull", "resolve"]
+override_path = true

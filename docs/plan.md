@@ -46,7 +46,7 @@ The limit stays at 10 GiB.
 | `mise.toml` | Pins every tool, and is the only entry point |
 | `helmfile.yaml.gotmpl` | The one install file |
 | `scenarios/` | One module list per scenario |
-| `clusters/` | One kind file per scenario, plus the journald file |
+| `clusters/` | One kind file per scenario, the journald file and the image cache settings |
 | `values/` | One Helm values file per release |
 | `manifests/` | Our own Kubernetes objects: DeviceClass, scrapes, alerts, RBAC, policies |
 | `dashboards/` | Grafana dashboards |
@@ -148,7 +148,7 @@ To make a return easy, we keep three cheap habits: neutral node labels, no Mokka
 
 `mise run ci`: secret scan, lint, clean `hgx`, experiments 0 to 8, teardown, results file.
 
-It fails if any experiment fails, if memory goes over 10 GiB, or if anything is left behind. The report includes run time, peak memory and disk use.
+It fails if any experiment fails, if memory goes over 10 GiB, or if anything except the image cache is left behind. The report includes run time, peak memory and disk use.
 Expected time is about 45 minutes. This is an estimate from the spikes: 8 to build, 15 for the baseline, the rest for experiments. Milestone 5 measures it.
 
 ## 9. Security
@@ -376,7 +376,7 @@ Each milestone ends with a green test you can watch.
 |---|---|
 | `GPUCluster` mode is experimental and may change | Pin the version. `check gpu` shows a break at once |
 | Mokka breaks things before 1.0, and fixes only the latest release | Upgrade in its own change, with `ci` as the gate |
-| Each GPU node downloads the 2.86 GB DCGM image | Measure in M5. If it is too slow, add a local image cache as its own decision |
+| Slow or broken image downloads | Solved in 2.2 with a local image cache (3.7 GB, kept between runs). `mise run clean-cache` deletes it |
 | An injected Xid is visible to every kind cluster on the machine | Only one worker reads the kernel log. Do not run other GPU labs at the same time |
 
 ## 12. Later, not now

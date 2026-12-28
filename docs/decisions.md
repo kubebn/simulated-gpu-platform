@@ -19,6 +19,9 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 | 11 | `aicr validate` is not used | It mostly checks for AICR's own install | - |
 | 12 | HolmesGPT is removed for now (milestone 7) | User's decision. It may return later | A local model on this 16 GB Mac: only about 3 GB would be left for it |
 
+| 13 | A local image cache (zot v2.1.24, one container beside the cluster) | One image crawled at 6 KB/s on one node and blocked the rest. Each build fetched about 9 GB. With the cache: 3.7 GB once, then builds take 205 s instead of 343 s | Retrying slow downloads: still depends on the network. `kind load`: copies every image to every node by hand |
+| 14 | `up` waits for the exact number of ready workers | `kubectl rollout status` accepts a DaemonSet that has no pods yet, so `up` once returned with no GPUs | Fixed sleeps |
+
 ## Kept from the brief
 
 | Decision | Status |

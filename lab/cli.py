@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from lab import checks, cluster
+from lab import cache, checks, cluster
 from lab.scenario import LabError, parse_module_list
 
 
@@ -18,6 +18,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     down = commands.add_parser("down", help="delete the kind cluster")
     down.add_argument("scenario")
+    commands.add_parser("clean-cache", help="delete the local image cache and its data")
     check = commands.add_parser("check", help="run a check against the running lab cluster")
     check.add_argument("name", choices=sorted(checks.CHECKS))
     return parser
@@ -30,6 +31,8 @@ def main(argv: list[str]) -> int:
             cluster.up(args.scenario, args.without)
         elif args.command == "down":
             cluster.down(args.scenario)
+        elif args.command == "clean-cache":
+            cache.remove()
         elif not checks.run(args.name):
             return 1
     except LabError as error:

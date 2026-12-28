@@ -3,6 +3,8 @@ environments:
 ---
 kubeContext: kind-{{ .Environment.Name }}
 helmDefaults: {wait: true, timeout: 600}
+repositories:
+  - {name: nvidia, url: https://helm.ngc.nvidia.com/nvidia}
 releases:
   - name: cilium
     namespace: kube-system
@@ -16,3 +18,12 @@ releases:
     version: 0.10.0
     needs: [kube-system/cilium]
     values: [values/mokka.yaml, {gpu: {profile: {{ .Values.profile }}}, nodeSelector: {gpu-pool: {{ .Values.profile }}}}]
+  - name: gpu-operator
+    namespace: gpu-operator
+    createNamespace: true
+    chart: nvidia/gpu-operator
+    version: v26.7.3
+    installed: {{ .Values.modules.gpuDra }}
+    wait: false        # readiness is checked by the runner: the DCGM image is 2.86 GB per node, and the exporter restarts until DCGM is up
+    needs: [mokka/nvml-mock]
+    values: [values/gpu-operator.yaml]

@@ -1,9 +1,8 @@
 import re
 from collections.abc import Callable
 
-import yaml
-
-from lab.cluster import CommandError, scenario_config
+from lab.cluster import worker_count
+from lab.command import CommandError
 from lab.kube import (
     JsonObject,
     Lab,
@@ -145,13 +144,6 @@ def check_pods_spread(lab: Lab) -> None:
         raise CheckFailedError(f"expected {WEB_REPLICAS} pods on different nodes: {placement}")
 
 
-def expected_worker_count(lab: Lab) -> int:
-    config = scenario_config(lab.scenario)
-    document = yaml.safe_load(config.read_text())
-    entries = as_list(field(as_object(document, str(config)), "nodes"), f"{config}: nodes")
-    return sum(1 for entry in entries if as_object(entry, f"{config}: nodes[]").get("role") == "worker")
-
-
 def mokka_pods(lab: Lab) -> list[JsonObject]:
     return list_items(kubectl_json(lab, ["get", "pods", "-n", MOKKA_NAMESPACE, "-l", MOKKA_SELECTOR]))
 
@@ -178,7 +170,7 @@ def gpu_listing(lab: Lab, pod: JsonObject) -> list[str]:
 
 
 def check_mokka_pods(lab: Lab) -> None:
-    workers = expected_worker_count(lab)
+    workers = worker_count(lab.scenario)
     labelled = sorted(item_name(node) for node in nodes(lab) if GPU_POOL_LABEL in node_labels(node))
     control_plane = sorted(item_name(node) for node in nodes(lab) if CONTROL_PLANE_LABEL in node_labels(node))
     placement: dict[str, list[JsonObject]] = {}
@@ -221,7 +213,7 @@ def check_mokka_gpu_list(lab: Lab) -> None:
 
 
 def check_mokka_unique_uuids(lab: Lab) -> None:
-    expected = expected_worker_count(lab) * GPUS_PER_NODE
+    expected = worker_count(lab.scenario) * GPUS_PER_NODE
     uuids: list[str] = []
     for pod in mokka_pods(lab):
         for line in gpu_listing(lab, pod):

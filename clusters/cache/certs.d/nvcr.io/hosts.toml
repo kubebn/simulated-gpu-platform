@@ -1,0 +1,6 @@
+# No upstream fallback: a broken cache must be visible.
+server = "http://lab-cache:5000/v2/nvcr.io"
+
+[host."http://lab-cache:5000/v2/nvcr.io"]
+capabilities = ["pull", "resolve"]
+override_path = true

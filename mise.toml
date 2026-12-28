@@ -52,3 +52,7 @@ run = "uv run --frozen python -m lab.cli down"
 [tasks.check]
 description = "Run a check against the running lab cluster: mise run check core"
 run = "uv run --frozen python -m lab.cli check"
+
+[tasks.clean-cache]
+description = "Delete the local image cache and its data"
+run = "uv run --frozen python -m lab.cli clean-cache"

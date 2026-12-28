@@ -9,15 +9,21 @@ kubeadmConfigPatches:
   - |
     kind: KubeletConfiguration
     nodeStatusMaxImages: 0
+    serializeImagePulls: false
+    maxParallelImagePulls: 3
+# Every node pulls images through the local cache (lab/cache.py).
 nodes:
   - role: control-plane
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - {hostPath: clusters/cache/certs.d, containerPath: /etc/containerd/certs.d, readOnly: true}
   - role: worker
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     labels:
       gpu-pool: h100
     # The kernel log is shared by all kind nodes, so only one worker may read it.
     extraMounts:
+      - {hostPath: clusters/cache/certs.d, containerPath: /etc/containerd/certs.d, readOnly: true}
       - hostPath: clusters/journald-kmsg.conf
         containerPath: /etc/systemd/journald.conf.d/99-kmsg.conf
         readOnly: true
@@ -25,7 +31,11 @@ nodes:
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     labels:
       gpu-pool: h100
+    extraMounts:
+      - {hostPath: clusters/cache/certs.d, containerPath: /etc/containerd/certs.d, readOnly: true}
   - role: worker
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     labels:
       gpu-pool: h100
+    extraMounts:
+      - {hostPath: clusters/cache/certs.d, containerPath: /etc/containerd/certs.d, readOnly: true}
