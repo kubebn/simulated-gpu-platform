@@ -1,0 +1,2 @@
+profile: h100
+modules: {gpuDra: true, gpuPlugin: false, monitoring: true, health: true, nic: false, computeDomain: false}
