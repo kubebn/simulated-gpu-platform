@@ -1,0 +1,37 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata: {name: gpu, namespace: monitoring}
+spec:
+  groups:
+    - name: gpu
+      rules:
+        - alert: GpuMissing
+          expr: count by (hostname) (max by (hostname, gpu) (DCGM_FI_DEV_GPU_TEMP_CELSIUS)) < 8
+          for: 30s
+          labels: {severity: critical}
+          annotations:
+            summary: "Node {{ $labels.hostname }} reports {{ $value }} GPUs instead of 8"
+            runbook: runbooks/GpuMissing.md
+        - alert: GpuNvlinkErrors
+          expr: sum by (hostname, gpu) (max by (hostname, gpu, __name__) (rate({__name__=~"DCGM_FI_DEV_NVLINK_(CRC_ERROR|RECOVERY|REPLAY)_TOTAL"}[2m]))) > 1
+          for: 30s
+          labels: {severity: warning}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} has {{ $value | humanize }} NVLink errors per second"
+            runbook: runbooks/GpuNvlinkErrors.md
+        - alert: GpuEccErrors
+          expr: max by (hostname, gpu) (DCGM_FI_DEV_ECC_DBE_VOL_TOTAL) > 0
+          labels: {severity: critical}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} has {{ $value }} uncorrectable ECC errors"
+            runbook: runbooks/GpuEccErrors.md
+        # GpuMissing counts what a node reports, so it stays silent when a node reports nothing at all.
+        - alert: GpuMetricsLost
+          expr: >-
+            count by (hostname) (count_over_time(DCGM_FI_DEV_GPU_TEMP_CELSIUS[1h]))
+            unless count by (hostname) (DCGM_FI_DEV_GPU_TEMP_CELSIUS)
+          for: 30s
+          labels: {severity: critical}
+          annotations:
+            summary: "Node {{ $labels.hostname }} reported GPUs within the last hour but reports none now"
+            runbook: runbooks/GpuMetricsLost.md

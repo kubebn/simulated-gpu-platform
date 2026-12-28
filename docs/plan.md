@@ -134,7 +134,7 @@ The reset line is `GPU reset executed: <GPU UUID>, success: true`, written to `/
 
 - Dashboards and alerts live in Git. **Every alert has a runbook**, and a test checks this.
 - Alerts always use `max by (hostname, gpu)`, because each GPU appears once per monitoring pod.
-- Alerts of our own: `GpuMissing`, `GpuNvlinkErrors`, `GpuEccErrors`, `GpuNodeQuarantined`, `GpuBreakerTripped`, `NvsentinelDown`.
+- Alerts of our own: `GpuMissing`, `GpuMetricsLost` (a node reports no GPU at all), `GpuNvlinkErrors`, `GpuEccErrors`, `GpuNodeQuarantined`, `GpuBreakerTripped`, `NvsentinelDown`.
 - Turned off, because they cannot work on kind or have no use here: kube-proxy, etcd, scheduler and controller-manager scrapes, and the rules `NodeClockNotSynchronising`, `InfoInhibitor` and `GroupIterationReset`.
 - Grafana uses the built-in Prometheus data source. Logs are read through the VictoriaLogs UI, so nothing is downloaded at start.
 
@@ -320,9 +320,9 @@ Each milestone ends with a green test you can watch.
 - Proof: `mise run exp 06 07 08`
 - Expected: three passes. In 6, exactly two nodes are cordoned and the workload still runs
 
-**6.4 and 6.5 Runbooks, three alerts per task**
+**6.4 and 6.5 Runbooks, up to four alerts per task**
 - Goal: each alert has a runbook with meaning, checks, recovery and how to confirm.
-- Files: `runbooks/<alert>.md` for three alerts, plus the matching alert file for the link
+- Files: `runbooks/<alert>.md` for up to four alerts. The alerts already link to these paths
 - Read: spikes.md section 3. Do not mention the simulation
 - Proof: `mise run check runbooks`
 - Expected: every alert links to an existing runbook

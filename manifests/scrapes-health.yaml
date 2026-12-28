@@ -1,0 +1,7 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: {name: nvsentinel, namespace: monitoring}
+spec:
+  namespaceSelector: {matchNames: [nvsentinel]}
+  selector: {matchLabels: {app.kubernetes.io/instance: nvsentinel}}
+  podMetricsEndpoints: [{targetPort: 2112}]

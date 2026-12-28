@@ -21,7 +21,12 @@ GPU_DAEMONSETS = (
     "nvidia-dcgm-exporter-dra",
 )
 MONITORING_NAMESPACE = "monitoring"
-MONITORING_MANIFEST = REPO_ROOT / "manifests" / "scrapes.yaml"
+MANIFESTS = REPO_ROOT / "manifests"
+# Applied when monitoring and the module are on.
+MONITORING_MODULE_MANIFESTS: dict[str, tuple[Path, ...]] = {
+    "gpuDra": (MANIFESTS / "scrapes-gpu.yaml", MANIFESTS / "alerts-gpu.yaml"),
+    "health": (MANIFESTS / "scrapes-health.yaml",),
+}
 MONITORING_TIMEOUT = "600s"
 # The operator creates the workloads of these resources after the chart is installed.
 MONITORING_CUSTOM_RESOURCES = ("vmsingle/vm", "vmagent/vm", "vmalert/vm", "vlagent/vm")
@@ -104,8 +109,11 @@ def wait_for_gpu_operator(scenario: str) -> None:
         kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={workers}", *target])
 
 
-def wait_for_monitoring(scenario: str) -> None:
-    kubectl_in_lab(scenario, ["apply", "-f", str(MONITORING_MANIFEST)])
+def wait_for_monitoring(scenario: str, loaded: Scenario) -> None:
+    for module, manifests in MONITORING_MODULE_MANIFESTS.items():
+        if getattr(loaded.modules, module):
+            for manifest in manifests:
+                kubectl_in_lab(scenario, ["apply", "-f", str(manifest)])
     for resource in MONITORING_CUSTOM_RESOURCES:
         target = [resource, "-n", MONITORING_NAMESPACE, f"--timeout={MONITORING_TIMEOUT}"]
         kubectl_in_lab(scenario, ["wait", "--for=create", *target])
@@ -136,7 +144,7 @@ def install_and_wait(scenario: str, loaded: Scenario) -> None:
     )
     kubectl_in_lab(scenario, ["wait", "--for=condition=Ready", "node", "--all", "--timeout=180s"])
     if loaded.modules.monitoring:
-        wait_for_monitoring(scenario)
+        wait_for_monitoring(scenario, loaded)
     if loaded.modules.gpuDra:
         wait_for_gpu_operator(scenario)
 
