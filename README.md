@@ -19,11 +19,11 @@ mise run down hgx
 `exp 01` prints what happens and when:
 
 ```
-target     hgx-worker3 gpu 6
-detected   39.4s      the fault is seen
-cordoned   39.4s      the node takes no new work
-moved      40.5s      the workload runs on another node
-recovered  14.2s      after cooling, the node is back
+target     hgx-worker3 gpu 0
+detected   41.9s      the fault is seen
+cordoned   41.9s      the node takes no new work
+moved      43.0s      the workload runs on another node
+recovered  17.5s      after cooling, the node is back
 PASS
 ```
 
@@ -86,25 +86,25 @@ From one `mise run ci` on 2026-12-29, on a Mac mini (M2 Pro, 16 GB). All 9 check
 | # | What breaks | What the platform does | Node out of service after | Back after repair |
 |---|---|---|---|---|
 | 00 | Nothing | Stays quiet for 15 minutes | - | - |
-| 01 | A GPU overheats | Moves the work, brings the node back | 39 s | 14 s |
-| 02 | Memory errors that cannot be corrected | The same | 24 s | 31 s |
-| 03 | A GPU disappears | The same | 6 s | 9 s |
-| 04 | A GPU error (Xid) in the kernel log | The same, only on the affected node | 5 s | 19 s |
+| 01 | A GPU overheats | Moves the work, brings the node back | 42 s | 18 s |
+| 02 | Memory errors that cannot be corrected | The same | 29 s | 34 s |
+| 03 | A GPU disappears | The same | 6 s | 11 s |
+| 04 | A GPU error (Xid) in the kernel log | The same, only on the affected node | 5 s | 21 s |
 | 05 | NVLink errors | Alert only, the work stays | - | - |
-| 06 | Three nodes fail together | Takes out two, then a safety stop protects the third | 44 s | 29 s |
+| 06 | Three nodes fail together | Takes out two, then a safety stop protects the third | 45 s | 29 s |
 | 07 | NVSentinel itself fails | The work keeps running, an alert fires | - | - |
 | 08 | A wrong image name | No GPU is blamed | - | - |
 | 09 | A GPU slows itself down | Alert only, the work stays | - | - |
-| 11 | GPU memory cannot be repaired any more | Moves the work | 32 s | 23 s |
+| 11 | GPU memory cannot be repaired any more | Moves the work | 35 s | 25 s |
 
 There is no 10: SRAM memory errors were tried, and nothing in this stack notices them.
 
 | | |
 |---|---|
-| Run time | 62 minutes |
-| Build | 5 min 7 s with a filled image cache |
+| Run time | 63 minutes |
+| Build | 5 min with a filled image cache |
 | Peak memory | 7.3 GiB (limit 10 GiB) |
-| Image cache on disk | 4.9 GB |
+| Image cache on disk | 5.0 GB |
 
 These times show how this software behaves on this laptop. They say nothing about real GPUs.
 

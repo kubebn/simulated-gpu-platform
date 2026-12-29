@@ -1,6 +1,6 @@
 # Plan: simulated GPU undercloud
 
-Status: **all milestones are done, except 7, which was removed.** `mise run ci` passed on 2026-12-29: 62 minutes, 7.3 GiB peak memory. `check rack` and `check sharing` passed the same day. The SRE agent (HolmesGPT) is out of scope for now.
+Status: **all milestones are done, except 7, which was removed.** `mise run ci` passed on 2026-12-29: 63 minutes, 7.3 GiB peak memory. `check rack` and `check sharing` passed the same day. The SRE agent (HolmesGPT) is out of scope for now.
 Evidence: [spikes.md](spikes.md). Reasons: [decisions.md](decisions.md). Mokka features: [mokka-coverage.md](mokka-coverage.md).
 
 ## 1. What we build
@@ -143,7 +143,7 @@ The reset line is `GPU reset executed: <GPU UUID>, success: true`, written to `/
 ## 7. SRE agent: removed for now
 
 HolmesGPT was taken out on 2026-12-28 and may come back later. Nothing in the lab depends on it.
-The full design and its tasks are in git history: `git show 2105793:docs/plan.md`, sections 7, M7a and M7b. Tested settings are still in [spikes.md](spikes.md).
+The full design and its tasks are in git history: `git show ea3078b:docs/plan.md`, sections 7, M7a and M7b. Tested settings are still in [spikes.md](spikes.md).
 To make a return easy, we keep three cheap habits: neutral node labels, no Mokka data in metrics or logs, and runbooks that do not mention the simulation.
 
 ## 8. Local CI
