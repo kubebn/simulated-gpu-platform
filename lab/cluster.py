@@ -42,6 +42,13 @@ MONITORING_MODULE_MANIFESTS: dict[str, tuple[Path, ...]] = {
     "gpuDra": (MANIFESTS / "scrapes-gpu.yaml", MANIFESTS / "alerts-gpu.yaml"),
     "health": (MANIFESTS / "scrapes-health.yaml", MANIFESTS / "alerts-health.yaml"),
 }
+# Ingress network policies of a namespace, applied when its module is on and the workloads are running:
+# applied earlier, they could block the installation (NVSentinel would see DCGM unreachable and cordon nodes).
+NETWORK_POLICY_MANIFESTS: dict[str, Path] = {
+    "monitoring": MANIFESTS / "netpol-monitoring.yaml",
+    "gpuDra": MANIFESTS / "netpol-gpu-operator.yaml",
+    "health": MANIFESTS / "netpol-nvsentinel.yaml",
+}
 # Grafana's dashboard sidecar loads every ConfigMap with this label; a file needs its module to be on.
 DASHBOARDS = REPO_ROOT / "dashboards"
 DASHBOARD_MODULES: dict[Path, str | None] = {
@@ -141,6 +148,10 @@ def apply_monitoring_manifests(scenario: str, module: str) -> None:
         kubectl_in_lab(scenario, ["apply", "-f", str(manifest)])
 
 
+def apply_network_policies(scenario: str, module: str) -> None:
+    kubectl_in_lab(scenario, ["apply", "-f", str(NETWORK_POLICY_MANIFESTS[module])])
+
+
 def wait_for_monitoring(scenario: str, loaded: Scenario) -> None:
     if loaded.modules.gpuDra:
         apply_monitoring_manifests(scenario, "gpuDra")
@@ -209,11 +220,14 @@ def install_and_wait(scenario: str, loaded: Scenario) -> None:
     if loaded.modules.monitoring:
         wait_for_monitoring(scenario, loaded)
         load_dashboards(scenario, loaded)
+        apply_network_policies(scenario, "monitoring")
     if loaded.modules.gpuDra:
         wait_for_gpu_operator(scenario)
+        apply_network_policies(scenario, "gpuDra")
     # NVSentinel comes last: while DCGM is still starting it would see it fail and cordon healthy nodes.
     if loaded.modules.health:
         install_nvsentinel(scenario, loaded)
+        apply_network_policies(scenario, "health")
         # Loaded any earlier, NvsentinelDown would fire on every build.
         if loaded.modules.monitoring:
             apply_monitoring_manifests(scenario, "health")

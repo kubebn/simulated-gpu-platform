@@ -24,7 +24,17 @@ from lab.scenario import REPO_ROOT, LabError
 
 SCENARIO = "hgx"
 CLUSTER_PREFIX = f"{SCENARIO}-"
-CHECK_ORDER = ("core", "mokka", "gpu", "monitoring", "alerts", "dashboards", "health", "dcgm-restart")
+CHECK_ORDER = (
+    "core",
+    "mokka",
+    "gpu",
+    "monitoring",
+    "alerts",
+    "dashboards",
+    "health",
+    "netpol",
+    "dcgm-restart",
+)
 MEMORY_LIMIT_BYTES = 10 * 1024**3
 SAMPLE_INTERVAL_SECONDS = 10.0
 LOG_TAIL_LINES = "1000"

@@ -1,0 +1,66 @@
+# Ingress only: egress stays open on purpose, the lab limits who may reach the services, not where pods may go.
+# The local node (kubelet probes, the API server calling the operator's webhook, the lab's curl from the
+# control-plane node) is allowed by Cilium itself; the storages, Grafana, vmalert and the operator all run there.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: monitoring}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# vmagent scrapes every pod of the namespace and writes the samples to vmsingle.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-vmagent, namespace: monitoring}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}}]
+      ports:
+        - {port: 3000}  # grafana
+        - {port: 8080}  # kube-state-metrics, vmalert, operator
+        - {port: 8427}  # vmauth
+        - {port: 8428}  # vmsingle
+        - {port: 8429}  # vmagent
+        - {port: 8435}  # config reloader of the VictoriaMetrics pods
+        - {port: 9428}  # vlsingle
+        - {port: 9429}  # vlagent
+---
+# vmalert reads the logs through vmauth.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-vmalert-to-vmauth, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: vmauth}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: vmalert}}}]
+      ports: [{port: 8427}]
+---
+# vmauth proxies to both storages; Grafana and vmalert query vmsingle.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-vmsingle-readers, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: vmsingle}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vmauth}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: grafana}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vmalert}}
+      ports: [{port: 8428}]
+---
+# vlagent on every node ships the logs; vmauth reads them for vmalert.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-vlsingle-clients, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: vlsingle}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vlagent}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vmauth}}
+      ports: [{port: 9428}]

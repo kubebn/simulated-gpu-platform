@@ -22,6 +22,9 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 | 13 | A local image cache (zot v2.1.24, one container beside the cluster) | One image crawled at 6 KB/s on one node and blocked the rest. Each build fetched about 9 GB. With the cache: 3.7 GB once, then builds take 205 s instead of 343 s | Retrying slow downloads: still depends on the network. `kind load`: copies every image to every node by hand |
 | 14 | `up` waits for the exact number of ready workers | `kubectl rollout status` accepts a DaemonSet that has no pods yet, so `up` once returned with no GPUs | Fixed sleeps |
 
+| 15 | Network rules limit incoming traffic only, for monitoring, GPU Operator and NVSentinel | Each allowed flow was seen being blocked first, so nothing is guessed. Blocking NVSentinel from DCGM makes it cordon healthy nodes, so that flow must stay open | Limiting outgoing traffic too: many more rules, little gain in a lab |
+| 16 | `GpuMissing` compares a node with its own highest GPU count of the last day | GPU models have different counts (h100 has 8, gb300 has 4), and one hour was too short for a critical alert | A fixed 8 |
+
 ## Kept from the brief
 
 | Decision | Status |
