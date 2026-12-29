@@ -36,3 +36,10 @@ releases:
     wait: false        # readiness is checked by the runner: the DCGM image is 2.86 GB per node, and the exporter restarts until DCGM is up
     needs: [mokka/nvml-mock]
     values: [values/gpu-operator.yaml]
+  - name: nvsentinel
+    namespace: nvsentinel
+    chart: oci://ghcr.io/nvidia/nvsentinel
+    version: v1.38.0
+    installed: {{ .Values.modules.health }}
+    needs: [gpu-operator/gpu-operator]
+    values: [values/nvsentinel.yaml]

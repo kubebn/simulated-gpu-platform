@@ -4,6 +4,7 @@ from lab.checks_alerts import check_alerts
 from lab.checks_core import check_core
 from lab.checks_dashboards import check_dashboards
 from lab.checks_gpu import check_gpu
+from lab.checks_health import check_health, check_restart_is_no_fault
 from lab.checks_mokka import check_mokka
 from lab.checks_monitoring import check_monitoring
 from lab.checks_quiet import check_quiet_baseline
@@ -22,6 +23,8 @@ CHECKS: dict[str, Callable[[Lab], bool]] = {
     "monitoring": check_monitoring,
     "alerts": check_alerts,
     "dashboards": check_dashboards,
+    "health": check_health,
+    "dcgm-restart": check_restart_is_no_fault,
     "quiet": check_quiet_baseline,
 }
 

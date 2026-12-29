@@ -229,7 +229,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "NVSentinel: quarantined nodes",
-      "description": "Nodes NVSentinel has quarantined; any value above 0 is bad. Empty unless the health module is on.",
+      "description": "Nodes that NVSentinel has taken out of service now; any value above 0 is bad. Empty when nothing is wrong. Empty unless the health module is on.",
       "datasource": {
         "type": "prometheus",
         "uid": "VictoriaMetrics"
@@ -256,8 +256,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "fault_quarantine_current_quarantined_nodes",
-          "legendFormat": "quarantined"
+          "expr": "max by (node) (fault_quarantine_current_quarantined_nodes)",
+          "legendFormat": "{{node}}"
         }
       ],
       "options": {
@@ -323,7 +323,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "NVSentinel: drains",
-      "description": "Drain events handled in the last 5 minutes; a steady climb is bad, because nodes keep being emptied. Empty unless the health module is on.",
+      "description": "Drains per node and result since node-drainer started; a result other than drained is bad. Empty when nothing is wrong. Empty unless the health module is on.",
       "datasource": {
         "type": "prometheus",
         "uid": "VictoriaMetrics"
@@ -350,8 +350,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(node_drainer_events_processed_total[5m]))",
-          "legendFormat": "drain events per 5m"
+          "expr": "sum by (node, drain_status) (node_drainer_events_processed_total)",
+          "legendFormat": "{{node}} {{drain_status}}"
         }
       ],
       "options": {

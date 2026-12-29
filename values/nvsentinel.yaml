@@ -1,0 +1,58 @@
+global:
+  # Publish GPUs through DRA instead of the device plugin.
+  gpuDraEnabled: true
+  # GPU nodes get drained in experiments, so everything except the per-node agents runs on the control plane.
+  systemNodeSelector: {node-role.kubernetes.io/control-plane: ""}
+  systemNodeTolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  # Kubernetes mode: events live in custom resources, so there is no database and no cert-manager.
+  datastore: {provider: kubernetes}
+  k8sdatastoreCrds: {enabled: true}
+  gpuHealthMonitor: {enabled: true}
+  syslogHealthMonitor: {enabled: true}
+  metadataCollector: {enabled: true}
+  labeler: {enabled: true}
+  faultQuarantine: {enabled: true}
+  nodeDrainer: {enabled: true}
+  # Experiments need no reboot, repair or export of nodes, so these stay off.
+  faultRemediation: {enabled: false}
+  janitor: {enabled: false}
+  healthEventsAnalyzer: {enabled: false}
+  eventExporter: {enabled: false}
+  cspHealthMonitor: {enabled: false}
+  mongodbStore: {enabled: false}
+postgresql: {enabled: false}
+# Metrics are scraped by manifests/scrapes-health.yaml; network policies come later.
+podMonitor: {enabled: false}
+networkPolicy: {enabled: false}
+# Mokka stands in for the driver.
+labeler: {assumeDriverInstalled: true}
+gpu-health-monitor:
+  # An overheating GPU is a fault that cordons the node, not only a stored event.
+  dcgmFieldsMonitoring: {gpuTempLimitStoreOnly: false}
+  dcgmHealthCheck:
+    # Power and thermal throttling and NVLink bit error rates are no hardware fault in the simulator.
+    suppressedErrorCodes:
+      - DCGM_FR_CLOCK_THROTTLE_POWER
+      - DCGM_FR_CLOCKS_EVENT_POWER
+      - DCGM_FR_CLOCK_THROTTLE_THERMAL
+      - DCGM_FR_CLOCKS_EVENT_THERMAL
+      - DCGM_FR_NVLINK_EFFECTIVE_BER_THRESHOLD
+      - DCGM_FR_NVLINK_SYMBOL_BER_THRESHOLD
+      - DCGM_FR_IMEX_UNHEALTHY
+  dcgmConnectivity:
+    # One DCGM restart cordoned healthy nodes: report lost connectivity only after 8 failed cycles.
+    runtimeDebounce:
+      failureThreshold: 8
+      successThreshold: 1
+    # Do not judge a DCGM that is still starting.
+    startupGate:
+      enabled: true
+node-drainer:
+  # Evict at once; the simulated workloads have nothing to finish.
+  userNamespaces: [{name: "*", mode: Immediate}]
+  # The chart default plus mokka and monitoring: draining them would remove the simulator and the metrics.
+  systemNamespaces: "^(nvsentinel|kube-system|gpu-operator|gmp-system|network-operator|skyhook|mokka|monitoring)$"
+fault-quarantine:
+  # Percentage 0 turns off the limit on cordons within 5 minutes: two separate faults within that time would trip
+  # the default on 3 nodes. The limit on nodes quarantined at the same time (maxCordonedPercentage) stays on.
+  circuitBreaker: {enabled: true, percentage: 0}

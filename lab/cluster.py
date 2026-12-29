@@ -21,7 +21,22 @@ GPU_DAEMONSETS = (
     "nvidia-dcgm-exporter-dra",
 )
 MONITORING_NAMESPACE = "monitoring"
+NVSENTINEL_NAMESPACE = "nvsentinel"
+NVSENTINEL_RELEASE = "nvsentinel"
+NVSENTINEL_TIMEOUT = "600s"
+# One pod on every worker.
+NVSENTINEL_WORKER_DAEMONSETS = (
+    "gpu-health-monitor-dcgm-4.x",
+    "nvidia-metadata-collector",
+    "pod-device-mapper",
+    "syslog-health-monitor-regular",
+)
+# One pod on every node, the control plane included.
+NVSENTINEL_NODE_DAEMONSET = "platform-connectors"
+# By design no pod: it selects kata nodes, and there are none.
+NVSENTINEL_KATA_DAEMONSET = "syslog-health-monitor-kata"
 MANIFESTS = REPO_ROOT / "manifests"
+NAMESPACES_MANIFEST = MANIFESTS / "namespaces.yaml"
 # Applied when monitoring and the module are on.
 MONITORING_MODULE_MANIFESTS: dict[str, tuple[Path, ...]] = {
     "gpuDra": (MANIFESTS / "scrapes-gpu.yaml", MANIFESTS / "alerts-gpu.yaml"),
@@ -96,6 +111,11 @@ def modules_state_values(scenario: Scenario) -> list[str]:
     return args
 
 
+def nvsentinel_daemonsets(workers: int) -> dict[str, int]:
+    expected = {name: workers for name in NVSENTINEL_WORKER_DAEMONSETS}
+    return {**expected, NVSENTINEL_NODE_DAEMONSET: workers + 1, NVSENTINEL_KATA_DAEMONSET: 0}
+
+
 def kubectl_in_lab(scenario: str, args: list[str]) -> str:
     return run_command(["kubectl", "--context", f"kind-{scenario}", *args], tool_env(scenario))
 
@@ -145,6 +165,18 @@ def wait_for_monitoring(scenario: str, loaded: Scenario) -> None:
         kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={nodes}", *target])
 
 
+def wait_for_nvsentinel(scenario: str) -> None:
+    namespace = ["-n", NVSENTINEL_NAMESPACE, f"--timeout={NVSENTINEL_TIMEOUT}"]
+    # rollout status accepts a DaemonSet that has no pods yet, so wait for the real numbers.
+    for daemonset, pods in nvsentinel_daemonsets(worker_count(scenario)).items():
+        target = [f"daemonset/{daemonset}", *namespace]
+        kubectl_in_lab(
+            scenario, ["wait", f"--for=jsonpath={{.status.desiredNumberScheduled}}={pods}", *target]
+        )
+        kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={pods}", *target])
+    kubectl_in_lab(scenario, ["wait", "--for=condition=Available", "deployment", "--all", *namespace])
+
+
 def load_dashboards(scenario: str, loaded: Scenario) -> None:
     for dashboard, module in DASHBOARD_MODULES.items():
         if module is None or getattr(loaded.modules, module):
@@ -156,16 +188,29 @@ def load_dashboards(scenario: str, loaded: Scenario) -> None:
             kubectl_in_lab(scenario, ["label", "configmap", name, *target, DASHBOARD_LABEL])
 
 
+def helmfile_sync(scenario: str, loaded: Scenario, selector: str) -> None:
+    command = ["helmfile", "--environment", scenario, *modules_state_values(loaded)]
+    run_command([*command, "--selector", selector, "sync"], tool_env(scenario))
+
+
+def install_nvsentinel(scenario: str, loaded: Scenario) -> None:
+    # The namespace needs a label before the chart is installed, or its ResourceClaimTemplate is rejected.
+    kubectl_in_lab(scenario, ["apply", "-f", str(NAMESPACES_MANIFEST)])
+    helmfile_sync(scenario, loaded, f"name={NVSENTINEL_RELEASE}")
+    wait_for_nvsentinel(scenario)
+
+
 def install_and_wait(scenario: str, loaded: Scenario) -> None:
-    run_command(
-        ["helmfile", "--environment", scenario, *modules_state_values(loaded), "sync"], tool_env(scenario)
-    )
+    helmfile_sync(scenario, loaded, f"name!={NVSENTINEL_RELEASE}")
     kubectl_in_lab(scenario, ["wait", "--for=condition=Ready", "node", "--all", "--timeout=180s"])
     if loaded.modules.monitoring:
         wait_for_monitoring(scenario, loaded)
         load_dashboards(scenario, loaded)
     if loaded.modules.gpuDra:
         wait_for_gpu_operator(scenario)
+    # NVSentinel comes last: while DCGM is still starting it would see it fail and cordon healthy nodes.
+    if loaded.modules.health:
+        install_nvsentinel(scenario, loaded)
 
 
 def up(scenario: str, without_modules: tuple[str, ...]) -> None:

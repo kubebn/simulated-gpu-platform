@@ -1,0 +1,6 @@
+# Must exist before the NVSentinel chart: without this label Kubernetes rejects its ResourceClaimTemplate.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nvsentinel
+  labels: {resource.kubernetes.io/admin-access: "true"}
