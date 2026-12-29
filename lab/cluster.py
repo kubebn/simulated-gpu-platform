@@ -342,7 +342,15 @@ def helmfile_sync(scenario: str, loaded: Scenario, selector: str) -> None:
     run_command([*command, "--selector", selector, "sync"], tool_env(scenario))
 
 
+def drop_old_node_logs(scenario: str) -> None:
+    # The kernel log belongs to the Docker VM and outlives a cluster, so a new node reads the Xids of earlier
+    # experiments into its journal. NVSentinel would replay them, and cordon and drain a healthy node.
+    for node in run_kind(["get", "nodes", "--name", scenario]).split():
+        run_command(["docker", "exec", node, "journalctl", "--rotate", "--vacuum-size=1"], os.environ)
+
+
 def install_nvsentinel(scenario: str, loaded: Scenario) -> None:
+    drop_old_node_logs(scenario)
     # The namespace needs a label before the chart is installed, or its ResourceClaimTemplate is rejected.
     kubectl_in_lab(scenario, ["apply", "-f", str(NAMESPACES_MANIFEST)])
     helmfile_sync(scenario, loaded, f"name={NVSENTINEL_RELEASE}")

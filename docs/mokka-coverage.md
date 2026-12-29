@@ -82,7 +82,7 @@ Everything Mokka reports is simulated. No row proves anything about CUDA, NCCL, 
 
 ## Found by the full reading
 
-All rows were tested on 2026-12-29.
+The rows marked **tested** ran on 2026-12-29.
 
 | Feature | How | Where | What we learn |
 |---|---|---|---|
@@ -94,7 +94,7 @@ All rows were tested on 2026-12-29.
 | More Xid codes | `fail ... --xid 63`, `74`, `94`, `95`, `119` | Runbook `GpuXidError`, **tested** | 74, 95 and 119 cordon the node. 63 and 94 do nothing |
 | Xid seen only through NVML | `DCGM_FI_DEV_XID_ERROR` is already collected | Alert `GpuXidError`, **tested** | Also shows Xids that NVSentinel ignores |
 | Reset with NVIDIA's tool | `nvidia-smi -r -i N` | Runbook `GpuMissing`, **tested** | Clears a heat fault. Writes no reset line, so an Xid fault stays open |
-| GPU count of the profile | gb300 has 4 GPUs, h100 has 8 | `rack` | **Tested**: `GpuMissing` has no fixed 8, and the checks take the number from the scenario |
+| GPU count of the profile | gb300 has 4 GPUs, h100 has 8 | `rack` | `GpuMissing` has no fixed 8, and the checks take the number from the scenario. The checks are **tested** on `rack`, the alert only on `hgx` |
 | ComputeDomain after an IMEX daemon dies | Delete one daemon pod | `check rack`, **tested** | NotReady at once, Ready again after about 4 s. Without IMEX installed: not tested |
 | Claim that can never be met | Constraint on `resource.kubernetes.io/pcieRoot` | `check rack`, **tested** | The pod stays Pending with "cannot allocate all claims" |
 | MIG changed at run time | `nvidia-smi mig ...` | `check sharing`, **tested** | The slice is visible but not allocatable |

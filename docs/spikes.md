@@ -115,6 +115,8 @@ Tested again on 2026-12-29 with the finished scenario: `up` took 63 s with MIG a
 | Xid 79 (`fallen_off_bus`) | `ERROR_GPU_IS_LOST`, every GPU of the node unhealthy, allocatable 0 within 10 s |
 | `lost`, no Xid | The same |
 
+**The kernel log outlives a cluster.** The next `hgx` cluster read these old Xids and cordoned its first worker. Xids that were closed with a reset line still cordoned and drained it for some seconds, which evicted a test pod. `up` now drops the nodes' old log entries before it installs NVSentinel.
+
 Healing the GPU did not bring them back (checked for 15 s). A restart of the plugin did. The run was on simulated GPUs, so a real driver may report a lost GPU differently.
 
 ## 5. Memory
