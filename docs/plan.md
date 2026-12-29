@@ -1,6 +1,6 @@
 # Plan: simulated GPU undercloud
 
-Status: **approved on 2026-12-28, in progress.** The SRE agent (HolmesGPT) is out of scope for now.
+Status: **the main lab (milestones 1 to 6 and 9) is done.** `mise run ci` passed on 2026-12-29: 62 minutes, 7.3 GiB peak memory. Next is milestone 8, `rack` and `sharing`. The SRE agent (HolmesGPT) is out of scope for now.
 Evidence: [spikes.md](spikes.md). Reasons: [decisions.md](decisions.md). Mokka features: [mokka-coverage.md](mokka-coverage.md).
 
 ## 1. What we build
@@ -149,7 +149,7 @@ To make a return easy, we keep three cheap habits: neutral node labels, no Mokka
 `mise run ci`: secret scan, lint, clean `hgx`, experiments 0 to 8, teardown, results file.
 
 It fails if any experiment fails, if memory goes over 10 GiB, or if anything except the image cache is left behind. The report includes run time, peak memory and disk use.
-Expected time is about 45 minutes. This is an estimate from the spikes: 8 to build, 15 for the baseline, the rest for experiments. Milestone 5 measures it.
+Measured on 2026-12-29: 62 minutes.
 
 ## 9. Security
 
