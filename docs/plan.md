@@ -327,7 +327,14 @@ Each milestone ends with a green test you can watch.
 - Proof: `mise run check runbooks`
 - Expected: every alert links to an existing runbook
 
-**6.6 Full CI (milestone test)**
+**6.6 More faults from the Mokka docs** (added 2026-12-29)
+- Goal: experiments 09 throttling, 10 SRAM errors and 11 failed row remapping. Alerts `GpuThrottled`, `GpuRowRemapFailed`, `GpuMemoryFull`, `GpuAllocatedIdle` and `GpuXidError`. A table of how NVSentinel treats Xid 63, 74, 94, 95 and 119.
+- Files: `experiments/`, `manifests/alerts-gpu.yaml`, `values/gpu-operator.yaml`, `dashboards/gpu.json`
+- Read: mokka-coverage.md "Found by the full reading"
+- Proof: `mise run exp 09 10 11`
+- Expected: each fault behaves as its file says. First observe what really happens, then write the expectation
+
+**6.7 Full CI (milestone test)**
 - Goal: `ci` runs experiments 0 to 8.
 - Files: `lab/ci.py`, `lab/checks.py`
 - Proof: `mise run ci`
@@ -345,8 +352,9 @@ Each milestone ends with a green test you can watch.
 **8.2 Rack check (milestone test)**
 - Goal: one claim gets a GPU and a NIC on one NUMA node, and a two-node ComputeDomain becomes Ready.
 - Files: `lab/checks.py`, `manifests/check-gpu-nic.yaml`, `manifests/check-domain.yaml`
+- Also: GPUs per node come from the profile (gb300 has 4), a claim that can never be met stays Pending with a clear reason, and the domain recovers after one IMEX daemon is deleted
 - Proof: `mise run check rack`
-- Expected: both pass. The report states that no RDMA or NVLink traffic was tested
+- Expected: all pass. The report states that no RDMA or NVLink traffic was tested
 
 **8.3 Sharing**
 - Goal: `up sharing` offers MIG slices through the device plugin, or whole GPUs with allocation-aware memory.
@@ -356,7 +364,7 @@ Each milestone ends with a green test you can watch.
 - Expected: 14 slices from 2 GPUs
 
 **8.4 Sharing check (milestone test)**
-- Goal: test MIG and allocation-aware memory.
+- Goal: test MIG, allocation-aware memory, and how the device plugin reacts to an Xid. Show that a MIG change at run time is visible but not allocatable.
 - Files: `lab/checks.py`, `manifests/check-slices.yaml`
 - Proof: `mise run check sharing`
 - Expected: 14 pods with 14 different slices and a 15th Pending. In whole-GPU mode, used memory rises and returns to 0
