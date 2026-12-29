@@ -1,14 +1,14 @@
 # GpuMetricsLost
 
-A node that reported GPU metrics within the last hour reports none now. You are blind on that node. Urgent: find out within minutes whether it is the node or only the monitoring.
+A node that reported GPU metrics within the last day reports none now. You are blind on that node. Urgent: find out within minutes whether it is the node or only the monitoring.
 
 ## What it means
 
-GpuMissing counts what a node reports, so it stays silent when a node reports nothing. This alert covers that case. It fires when the node's GPU temperature metric was present during the last hour but is absent now, for 30 seconds.
+GpuMissing counts what a node reports, so it stays silent when a node reports nothing. This alert covers that case. It fires when the node's GPU temperature metric was present during the last day but is absent now, for 30 seconds.
 
 The GPUs and workloads may be fine: the cause is often the DCGM pod or the exporter pod, not the hardware. The platform does nothing by itself, because NVSentinel does not watch the exporter.
 
-The alert stops after one hour of silence, because the node leaves the one-hour window. A quiet alert after an hour does not mean the node is fixed.
+The alert stops after one day of silence. A quiet alert after a day does not mean the node is fixed.
 
 ## Check first
 
@@ -25,7 +25,7 @@ The alert stops after one hour of silence, because the node leaves the one-hour 
    `kubectl logs -n gpu-operator <pod> --tail=50` and `kubectl describe pod -n gpu-operator <pod>` (read the Events).
 5. Does DCGM see the GPUs?
    `kubectl exec -n gpu-operator <dcgm-pod> -- dcgmi discovery -l`
-   Good: 8 GPUs. Bad: error or fewer. Then see GpuMissing.md.
+   Good: all GPUs. Bad: an error or fewer. Then see GpuMissing.md.
 
 ## Fix
 
@@ -33,13 +33,13 @@ The alert stops after one hour of silence, because the node leaves the one-hour 
 2. DCGM pod crashed: `kubectl delete pod -n gpu-operator <dcgm-pod>`. The DaemonSet starts a new one. Then wait for the exporter to reach `Running`.
 3. Exporter crash-loops while DCGM is healthy: `kubectl delete pod -n gpu-operator <exporter-pod>`.
 4. Pod `Pending` with no reason: check taints and the node (`kubectl describe node <node>`). A node under repair may be intentionally out.
-5. The node is gone for good (removed on purpose): no fix. Wait one hour for the alert to end.
+5. The node is gone for good (removed on purpose): no fix. The alert ends after one day.
 
 ## Confirm
 
 1. Both pods `Running` on the node.
 2. The alert clears a little over a minute after the metrics return (78 s when measured).
-3. GpuMissing does not fire: the node reports 8 GPUs.
+3. GpuMissing does not fire: the node reports all its GPUs.
 
 ## Do not
 

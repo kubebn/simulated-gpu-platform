@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from lab import cache, checks, cluster, experiment
+from lab import cache, checks, ci, cluster, experiment
 from lab.scenario import LabError, parse_module_list
 
 
@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("name", choices=sorted(checks.CHECKS))
     exp = commands.add_parser("exp", help="run experiments against the running lab cluster")
     exp.add_argument("ids", nargs="+", help="experiment ids, like 01")
+    commands.add_parser("ci", help="run the whole test from a clean state, then tear down")
     return parser
 
 
@@ -35,6 +36,9 @@ def main(argv: list[str]) -> int:
             cluster.down(args.scenario)
         elif args.command == "clean-cache":
             cache.remove()
+        elif args.command == "ci":
+            if not ci.run():
+                return 1
         elif args.command == "exp":
             if not experiment.run_experiments(args.ids):
                 return 1

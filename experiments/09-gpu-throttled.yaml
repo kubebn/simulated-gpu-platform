@@ -1,0 +1,16 @@
+id: "09"
+name: GPU throttled by heat
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: workload-gpu
+inject:
+  # sw_thermal, not thermal: only this flag makes DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL climb.
+  - {ctl: "throttle sw_thermal"}
+expect:
+  condition: none                   # NVSentinel suppresses the throttle codes, see values/nvsentinel.yaml
+  cordoned: none
+  workload_moves: false
+  alerts: [GpuThrottled]            # needs about 3 minutes: the counter moves every 30 s, the rate looks back 2 minutes
+recover:
+  - {ctl: "throttle none"}
+timeouts: {detect: 300, drain: 30, recover: 180}

@@ -9,7 +9,7 @@ expect:
   condition: SysLogsXIDError
   cordoned: target                  # and no other node: the runner watches all nodes
   workload_moves: true
-  alerts: [GpuNodeQuarantined]
+  alerts: [GpuXidError, GpuNodeQuarantined]
 recover:
   - {ctl: "fail --mode healthy"}
   - {kernel_log: "GPU reset executed: {uuid}, success: true"}

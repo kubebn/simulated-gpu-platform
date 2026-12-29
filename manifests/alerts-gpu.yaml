@@ -5,12 +5,16 @@ spec:
   groups:
     - name: gpu
       rules:
+        # A GPU model has its own number of GPUs (h100 has 8, gb300 has 4), so a node is compared with
+        # the highest count it reported in the last day. The alert ends a day after a GPU is lost.
         - alert: GpuMissing
-          expr: count by (hostname) (max by (hostname, gpu) (DCGM_FI_DEV_GPU_TEMP_CELSIUS)) < 8
+          expr: >-
+            count by (hostname) (max by (hostname, gpu) (DCGM_FI_DEV_GPU_TEMP_CELSIUS))
+            < max_over_time(count by (hostname) (max by (hostname, gpu) (DCGM_FI_DEV_GPU_TEMP_CELSIUS))[1d:5m])
           for: 30s
           labels: {severity: critical}
           annotations:
-            summary: "Node {{ $labels.hostname }} reports {{ $value }} GPUs instead of 8"
+            summary: "Node {{ $labels.hostname }} reports {{ $value }} GPUs, it reported more within the last day"
             runbook: runbooks/GpuMissing.md
         - alert: GpuNvlinkErrors
           expr: sum by (hostname, gpu) (max by (hostname, gpu, __name__) (rate({__name__=~"DCGM_FI_DEV_NVLINK_(CRC_ERROR|RECOVERY|REPLAY)_TOTAL"}[2m]))) > 1
@@ -28,10 +32,47 @@ spec:
         # GpuMissing counts what a node reports, so it stays silent when a node reports nothing at all.
         - alert: GpuMetricsLost
           expr: >-
-            count by (hostname) (count_over_time(DCGM_FI_DEV_GPU_TEMP_CELSIUS[1h]))
+            count by (hostname) (count_over_time(DCGM_FI_DEV_GPU_TEMP_CELSIUS[1d]))
             unless count by (hostname) (DCGM_FI_DEV_GPU_TEMP_CELSIUS)
           for: 30s
           labels: {severity: critical}
           annotations:
-            summary: "Node {{ $labels.hostname }} reported GPUs within the last hour but reports none now"
+            summary: "Node {{ $labels.hostname }} reported GPUs within the last day but reports none now"
             runbook: runbooks/GpuMetricsLost.md
+        - alert: GpuThrottled
+          expr: sum by (hostname, gpu) (max by (hostname, gpu, __name__) (rate({__name__=~"DCGM_FI_DEV_GPU_(THERMAL|POWER)_THROTTLE_SECONDS_TOTAL"}[2m]))) > 0.5
+          for: 1m
+          labels: {severity: warning}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} was throttled for {{ $value | humanizePercentage }} of the last 2 minutes"
+            runbook: runbooks/GpuThrottled.md
+        - alert: GpuRowRemapFailed
+          expr: max by (hostname, gpu) (DCGM_FI_DEV_ROW_REMAP_FAILED) > 0
+          labels: {severity: critical}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} could not remap a damaged memory row"
+            runbook: runbooks/GpuRowRemapFailed.md
+        - alert: GpuMemoryFull
+          expr: max by (hostname, gpu) (DCGM_FI_DEV_FB_USED_BYTES / (DCGM_FI_DEV_FB_USED_BYTES + DCGM_FI_DEV_FB_FREE_BYTES)) > 0.95
+          for: 1m
+          labels: {severity: warning}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} has {{ $value | humanizePercentage }} of its memory in use"
+            runbook: runbooks/GpuMemoryFull.md
+        # The exporter labels a GPU with the pod that holds it (exported_pod). The platform pods hold admin claims on every GPU, so their namespaces are left out.
+        - alert: GpuAllocatedIdle
+          expr: max by (hostname, gpu, exported_namespace, exported_pod) (DCGM_FI_DEV_GPU_UTIL_RATIO{exported_pod!="", exported_namespace!~"gpu-operator|nvsentinel|monitoring|mokka|kube-system"}) == 0
+          for: 30m
+          labels: {severity: info}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} is allocated to pod {{ $labels.exported_namespace }}/{{ $labels.exported_pod }} but has been idle for 30 minutes"
+            runbook: runbooks/GpuAllocatedIdle.md
+        # The last Xid stays in the metric until DCGM restarts, so the alert also needs a new Xid within the exporter's window (2 minutes, values/gpu-operator.yaml).
+        - alert: GpuXidError
+          expr: >-
+            max by (hostname, gpu) (DCGM_FI_DEV_XID_ERROR) > 0
+            and on (hostname, gpu) max by (hostname, gpu) (DCGM_EXP_XID_ERRORS_COUNT) > 0
+          labels: {severity: critical}
+          annotations:
+            summary: "GPU {{ $labels.gpu }} on node {{ $labels.hostname }} reported Xid {{ $value }}"
+            runbook: runbooks/GpuXidError.md

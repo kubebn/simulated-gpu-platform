@@ -4,7 +4,8 @@ victoria-metrics-operator:
   nodeSelector: &cp {node-role.kubernetes.io/control-plane: ""}
   tolerations: &tol [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
 vmsingle:
-  spec: {retentionPeriod: 1d, nodeSelector: *cp, tolerations: *tol, storage: {resources: {requests: {storage: 2Gi}}}, resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 768Mi}}}
+  # Two days, because GpuMissing and GpuMetricsLost look back one day.
+  spec: {retentionPeriod: 2d, nodeSelector: *cp, tolerations: *tol, storage: {resources: {requests: {storage: 2Gi}}}, resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 768Mi}}}
 vlsingle:
   enabled: true
   spec: {retentionPeriod: 1d, nodeSelector: *cp, tolerations: *tol, storage: {resources: {requests: {storage: 2Gi}}}, resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}}

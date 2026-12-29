@@ -1,0 +1,15 @@
+id: "11"
+name: Row remapping failed
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: workload-gpu
+inject:
+  - {ctl: "set remapped_rows.failure_occurred=true"}
+expect:
+  condition: GpuMemWatch
+  cordoned: target
+  workload_moves: true
+  alerts: [GpuRowRemapFailed, GpuNodeQuarantined]
+recover:
+  - {ctl: "set remapped_rows.failure_occurred=false"}
+timeouts: {detect: 120, drain: 60, recover: 90}

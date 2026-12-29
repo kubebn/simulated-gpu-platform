@@ -7,7 +7,10 @@ toolkit: {enabled: false}
 dcgm: {enabled: true}
 dcgmExporter:
   enabled: true
-  env: [{name: DCGM_EXPORTER_COLLECT_INTERVAL, value: "5000"}]
+  env:
+    - {name: DCGM_EXPORTER_COLLECT_INTERVAL, value: "5000"}
+    # The window of DCGM_EXP_XID_ERRORS_COUNT, which GpuXidError uses: the last Xid itself stays until DCGM restarts.
+    - {name: DCGM_EXPORTER_XID_COUNT_WINDOW_SIZE, value: "120000"}
   config:
     name: gpu-metrics
     create: true
@@ -25,6 +28,7 @@ dcgmExporter:
       DCGM_FI_DEV_ENC_UTIL_RATIO, gauge, Encoder utilization as a ratio.
       DCGM_FI_DEV_DEC_UTIL_RATIO, gauge, Decoder utilization as a ratio.
       DCGM_FI_DEV_XID_ERROR, gauge, Value of the last XID error encountered.
+      DCGM_EXP_XID_ERRORS_COUNT, gauge, XID errors observed during the configured time window.
       DCGM_FI_DEV_FB_CAPACITY_BYTES, gauge, Total framebuffer capacity in bytes.
       DCGM_FI_DEV_FB_FREE_BYTES, gauge, Free framebuffer memory in bytes.
       DCGM_FI_DEV_FB_USED_BYTES, gauge, Used framebuffer memory in bytes.
@@ -38,6 +42,8 @@ dcgmExporter:
       DCGM_FI_DEV_ROW_REMAP_UNCORRECTABLE_TOTAL, counter, Number of remapped rows for uncorrectable errors
       DCGM_FI_DEV_ROW_REMAP_CORRECTABLE_TOTAL, counter, Number of remapped rows for correctable errors
       DCGM_FI_DEV_ROW_REMAP_FAILED, gauge, Whether remapping of rows has failed
+      DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL, counter, Time below application clocks due to thermal policy in seconds.
+      DCGM_FI_DEV_GPU_POWER_THROTTLE_SECONDS_TOTAL, counter, Time below application clocks due to power policy in seconds.
       DCGM_FI_SYSTEM_DRIVER_VERSION, label, Driver Version
       DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO, gauge, Ratio of time the graphics engine is active.
       DCGM_FI_PROF_TENSOR_UTIL_RATIO, gauge, Ratio of cycles the tensor (HMMA) pipe is active.

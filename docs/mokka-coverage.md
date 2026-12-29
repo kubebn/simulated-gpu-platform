@@ -80,20 +80,20 @@ Everything Mokka reports is simulated. No row proves anything about CUDA, NCCL, 
 | NUMA alignment | `guides/dra.md` | Yes, `hgx` | With 8 GPUs, DRA reports NUMA nodes 0 and 1. No separate scenario needed |
 | Readings that change over time | `configuration.md` | Planned, `hgx` | `gpu.dynamicMetrics.enabled=true`. Tests that our alerts stay quiet with realistic noise. It also switches utilisation to bursts of 0-100 %. Not needed to pin a temperature: `nvml-mock-ctl temp` works without it |
 
-## Found by the full reading, and planned
+## Found by the full reading
 
-None of these is tested yet. The docs say how to switch them on, but mostly not what reacts.
+The main-lab rows were tested on 2026-12-29. The `rack` and `sharing` rows are still planned.
 
 | Feature | How | Where | What we learn |
 |---|---|---|---|
-| Throttling | `nvml-mock-ctl throttle --gpu N thermal` | Experiment 09 | Alert, but do not take the node out of service |
-| SRAM memory errors | `nvml-mock-ctl sram-ecc --gpu N ...` | Experiment 10 | Whether NVSentinel treats them like other memory errors |
-| Row remapping failed | `set --gpu N remapped_rows.failure_occurred=true` | Experiment 11 | A GPU that needs replacement, not a reset |
-| GPU memory full | `set --gpu N memory.used_bytes=... memory.free_bytes=...` | Alert `GpuMemoryFull` | Warn before workloads fail |
-| Allocated but idle | `util --gpu N 0` | Alert `GpuAllocatedIdle` | Wasted GPUs |
-| More Xid codes | `fail ... --xid 63`, `74`, `94`, `95`, `119` | Table in the runbook | Which codes make NVSentinel act |
-| Xid seen only through NVML | `DCGM_FI_DEV_XID_ERROR` is already collected | Alert `GpuXidError` | Catches what NVSentinel misses |
-| Reset with NVIDIA's tool | `nvidia-smi -r -i N` | Runbook | Whether it clears a fault, and whether NVSentinel notices |
+| Throttling | `nvml-mock-ctl throttle --gpu N thermal` | Experiment 09, **tested** | Alert, no cordon. Only `sw_thermal` moves the counter, `thermal` does not |
+| SRAM memory errors | `nvml-mock-ctl sram-ecc --gpu N ...` | **Not used** | Tested: nothing in our stack reacts. No condition, no metric, only `nvidia-smi` shows it |
+| Row remapping failed | `set --gpu N remapped_rows.failure_occurred=true` | Experiment 11, **tested** | Cordon after 37 s |
+| GPU memory full | `set --gpu N memory.used_bytes=... memory.free_bytes=...` | Alert `GpuMemoryFull`, **tested** | Warn before workloads fail |
+| Allocated but idle | `util --gpu N 0` | Alert `GpuAllocatedIdle`, **tested** with a shorter wait | Wasted GPUs |
+| More Xid codes | `fail ... --xid 63`, `74`, `94`, `95`, `119` | Runbook `GpuXidError`, **tested** | 74, 95 and 119 cordon the node. 63 and 94 do nothing |
+| Xid seen only through NVML | `DCGM_FI_DEV_XID_ERROR` is already collected | Alert `GpuXidError`, **tested** | Also shows Xids that NVSentinel ignores |
+| Reset with NVIDIA's tool | `nvidia-smi -r -i N` | Runbook `GpuMissing`, **tested** | Clears a heat fault. Writes no reset line, so an Xid fault stays open |
 | GPU count of the profile | gb300 has 4 GPUs, h100 has 8 | `rack` | `GpuMissing` must not have a fixed 8 |
 | ComputeDomain without IMEX, or after an IMEX daemon dies | Remove IMEX, or delete one daemon pod | `rack` | Domain status and recovery |
 | Claim that can never be met | Constraint on `resource.kubernetes.io/pcieRoot` | `rack` | How a scheduling failure looks |

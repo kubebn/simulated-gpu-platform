@@ -1,10 +1,10 @@
 # GpuMissing
 
-A node reports fewer than 8 GPUs. A GPU has probably fallen off the bus. Urgent: act within minutes.
+A node reports fewer GPUs than it did earlier today. A GPU has probably fallen off the bus. Urgent: act within minutes.
 
 ## What it means
 
-The alert counts the GPUs that the DCGM exporter reports for each node. It fires when the count stays below 8 for 30 seconds. The node still runs. The other GPUs and their workloads keep working. Work that needed the lost GPU has failed.
+The alert counts the GPUs that the DCGM exporter reports for each node. It fires when the count stays below the highest count of the last 24 hours for 30 seconds. It stops after a day even if the GPU is still missing, so finish the repair or open a case before that. The node still runs. The other GPUs and their workloads keep working. Work that needed the lost GPU has failed.
 
 A lost GPU has no metrics, so it simply disappears from the count. When measured, the alert fired after about 2 minutes (127 s).
 
@@ -22,10 +22,10 @@ The platform acts only if the kernel log shows an Xid (for example Xid 79). Then
 3. What does the driver see?
    `kubectl get pods -n gpu-operator -l app=nvidia-dcgm-dra -o wide` to find the DCGM pod on the node, then
    `kubectl exec -n gpu-operator <dcgm-pod> -- dcgmi discovery -l`
-   Good: 8 GPUs listed. Bad: fewer than 8. Then also run `nvidia-smi -L` and `dmesg | grep -i xid` on the node. Xid 79 or "fallen off the bus" means the GPU is gone.
+   Good: all GPUs of this model listed (for example 8). Bad: fewer. Then also run `nvidia-smi -L` and `dmesg | grep -i xid` on the node. Xid 79 or "fallen off the bus" means the GPU is gone.
 4. Is only the exporter at fault?
    `kubectl get pods -n gpu-operator -l app=nvidia-dcgm-exporter-dra -o wide`
-   Bad: not `Running`, or many restarts. If DCGM lists 8 GPUs and only the exporter is broken, use GpuMetricsLost.md.
+   Bad: not `Running`, or many restarts. If DCGM lists all GPUs and only the exporter is broken, use GpuMetricsLost.md.
 
 ## Fix
 
@@ -38,7 +38,7 @@ The platform acts only if the kernel log shows an Xid (for example Xid 79). Then
 
 ## Confirm
 
-1. `dcgmi discovery -l` in the DCGM pod lists 8 GPUs.
+1. `dcgmi discovery -l` in the DCGM pod lists all GPUs.
 2. The condition `SysLogsXIDError` is gone and NVSentinel has uncordoned the node. After a manual reset with the kernel log line, this took 5 to 17 s when measured.
 3. The alert clears about a minute after the count is back to normal (56 s when measured). `kubectl get nodes` shows no `SchedulingDisabled`.
 

@@ -60,3 +60,7 @@ run = "uv run --frozen python -m lab.cli exp"
 [tasks.clean-cache]
 description = "Delete the local image cache and its data"
 run = "uv run --frozen python -m lab.cli clean-cache"
+
+[tasks.ci]
+description = "Whole test from a clean state: scan, lint, build, checks, experiments, teardown, results"
+run = "uv run --frozen python -m lab.cli ci"

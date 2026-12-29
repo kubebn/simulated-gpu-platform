@@ -288,7 +288,7 @@ Each milestone ends with a green test you can watch.
 **5.2 Measurements (milestone test)**
 - Goal: the report shows run time, peak memory and disk use, and fails over 10 GiB.
 - Files: `lab/measure.py`, `lab/ci.py`
-- Proof: `mise run ci && jq .summary results/latest/summary.json`
+- Proof: `mise run ci && jq '.passed, .duration_seconds, .memory, .disk' results/latest/summary.json`
 - Expected: all three values present, peak under 10 GiB
 
 **5.3 Network policies**
