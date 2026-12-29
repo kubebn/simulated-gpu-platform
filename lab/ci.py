@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import time
 import tomllib
@@ -23,6 +24,9 @@ from lab.results import RESULTS, say, write_file
 from lab.scenario import REPO_ROOT, LabError
 
 SCENARIO = "hgx"
+# Grafana's chart puts a hash of its Secret on the pod. The secret scan takes it for a key, and would fail the
+# next run because of the evidence of this one.
+SECRET_CHECKSUM = re.compile(r"^ *checksum/secret: \S+\n", re.MULTILINE)
 CLUSTER_PREFIX = f"{SCENARIO}-"
 CHECK_ORDER = (
     "core",
@@ -180,6 +184,10 @@ def run_check(name: str) -> str | None:
     return None if checks.run(name) else "failed, see the output above"
 
 
+def without_secret_checksum(text: str) -> str:
+    return SECRET_CHECKSUM.sub("", text)
+
+
 def collect_evidence(lab: Lab, directory: Path) -> list[str]:
     problems: list[str] = []
     documents = {
@@ -189,7 +197,7 @@ def collect_evidence(lab: Lab, directory: Path) -> list[str]:
     }
     for filename, arguments in documents.items():
         try:
-            write_file(directory / filename, kubectl(lab, arguments))
+            write_file(directory / filename, without_secret_checksum(kubectl(lab, arguments)))
         except CommandError as error:
             problems.append(f"{filename}: {error}")
     return problems
