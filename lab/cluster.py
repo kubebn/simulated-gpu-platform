@@ -40,7 +40,7 @@ NAMESPACES_MANIFEST = MANIFESTS / "namespaces.yaml"
 # Applied when monitoring and the module are on.
 MONITORING_MODULE_MANIFESTS: dict[str, tuple[Path, ...]] = {
     "gpuDra": (MANIFESTS / "scrapes-gpu.yaml", MANIFESTS / "alerts-gpu.yaml"),
-    "health": (MANIFESTS / "scrapes-health.yaml",),
+    "health": (MANIFESTS / "scrapes-health.yaml", MANIFESTS / "alerts-health.yaml"),
 }
 # Grafana's dashboard sidecar loads every ConfigMap with this label; a file needs its module to be on.
 DASHBOARDS = REPO_ROOT / "dashboards"
@@ -136,11 +136,14 @@ def wait_for_gpu_operator(scenario: str) -> None:
         kubectl_in_lab(scenario, ["wait", f"--for=jsonpath={{.status.numberReady}}={workers}", *target])
 
 
+def apply_monitoring_manifests(scenario: str, module: str) -> None:
+    for manifest in MONITORING_MODULE_MANIFESTS[module]:
+        kubectl_in_lab(scenario, ["apply", "-f", str(manifest)])
+
+
 def wait_for_monitoring(scenario: str, loaded: Scenario) -> None:
-    for module, manifests in MONITORING_MODULE_MANIFESTS.items():
-        if getattr(loaded.modules, module):
-            for manifest in manifests:
-                kubectl_in_lab(scenario, ["apply", "-f", str(manifest)])
+    if loaded.modules.gpuDra:
+        apply_monitoring_manifests(scenario, "gpuDra")
     for resource in MONITORING_CUSTOM_RESOURCES:
         target = [resource, "-n", MONITORING_NAMESPACE, f"--timeout={MONITORING_TIMEOUT}"]
         kubectl_in_lab(scenario, ["wait", "--for=create", *target])
@@ -211,6 +214,9 @@ def install_and_wait(scenario: str, loaded: Scenario) -> None:
     # NVSentinel comes last: while DCGM is still starting it would see it fail and cordon healthy nodes.
     if loaded.modules.health:
         install_nvsentinel(scenario, loaded)
+        # Loaded any earlier, NvsentinelDown would fire on every build.
+        if loaded.modules.monitoring:
+            apply_monitoring_manifests(scenario, "health")
 
 
 def up(scenario: str, without_modules: tuple[str, ...]) -> None:

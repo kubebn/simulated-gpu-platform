@@ -1,0 +1,33 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata: {name: health, namespace: monitoring}
+spec:
+  groups:
+    - name: health
+      rules:
+        - alert: GpuNodeQuarantined
+          expr: max by (node) (fault_quarantine_current_quarantined_nodes) == 1
+          labels: {severity: warning}
+          annotations:
+            summary: "Node {{ $labels.node }} is out of service because NVSentinel found a GPU fault"
+            runbook: runbooks/GpuNodeQuarantined.md
+        - alert: GpuBreakerTripped
+          expr: fault_quarantine_breaker_state{state="TRIPPED"} == 1
+          labels: {severity: critical}
+          annotations:
+            summary: "The NVSentinel circuit breaker has tripped: it neither cordons nor uncordons nodes until a person resets it"
+            runbook: runbooks/GpuBreakerTripped.md
+        # A Deployment scaled to 0 wants no replicas, so "fewer than wanted" would miss it; a deleted one has no series at all.
+        # The kata DaemonSet has no pods by design.
+        - alert: NvsentinelDown
+          expr: >-
+            kube_deployment_status_replicas_available{namespace="nvsentinel"} < 1
+            or kube_daemonset_status_number_ready{namespace="nvsentinel"} < kube_daemonset_status_desired_number_scheduled{namespace="nvsentinel"}
+            or kube_daemonset_status_desired_number_scheduled{namespace="nvsentinel", daemonset!="syslog-health-monitor-kata"} == 0
+            or absent(kube_deployment_status_replicas_available{namespace="nvsentinel", deployment="fault-quarantine"})
+            or absent(kube_deployment_status_replicas_available{namespace="nvsentinel", deployment="node-drainer"})
+          for: 1m
+          labels: {severity: critical}
+          annotations:
+            summary: "NVSentinel {{ $labels.deployment }}{{ $labels.daemonset }} is not fully running, so GPU faults may go unhandled"
+            runbook: runbooks/NvsentinelDown.md
