@@ -30,7 +30,7 @@ PASS
 | Command | What it does |
 |---|---|
 | `mise run up hgx --without monitoring` | Builds without a module, to save time and memory |
-| `mise run check <name>` | Tests one part: `core`, `mokka`, `gpu`, `monitoring`, `alerts`, `dashboards`, `health`, `netpol`, `quiet`, `dcgm-restart` |
+| `mise run check <name>` | Tests one part: `core`, `mokka`, `gpu`, `monitoring`, `alerts`, `dashboards`, `health`, `netpol`, `quiet`, `dcgm-restart`. On the smaller labs: `rack`, `sharing` |
 | `mise run exp 01 02 03` | Runs experiments one after another |
 | `mise run ci` | Everything from a clean start, about an hour |
 | `mise run clean-cache` | Deletes the local image cache (about 5 GB) |
@@ -43,7 +43,33 @@ kubectl -n monitoring get secret vm-grafana -o jsonpath='{.data.admin-password}'
 kubectl -n monitoring port-forward svc/vm-grafana 3000:80
 ```
 
+## Two smaller labs
+
+The main lab is `hgx`. Two others test one topic each and start in one to two minutes once the image cache is filled. Run one lab at a time.
+
+```bash
+mise run up rack && mise run check rack
+mise run down rack
+mise run up sharing && mise run check sharing      # add --without mig to `up` for whole GPUs
+mise run down sharing
+```
+
+| Lab | What it is | What the check showed |
+|---|---|---|
+| `rack` | 3 workers with 4 simulated GB300 GPUs each, simulated network cards, NVLink domains | One claim gets a GPU and a network card on the same NUMA node. A two-node `ComputeDomain` becomes Ready, its two IMEX daemons really connect, and it recovers after one daemon is deleted |
+| `sharing` | 1 worker with 2 simulated H100 GPUs, shared through the NVIDIA device plugin | 14 pods get 14 different MIG slices and the 15th waits. With whole GPUs, used memory follows the pods |
+
+Two findings worth knowing:
+
+- **A `ComputeDomain` can say Ready while its nodes cannot reach each other.** A network policy blocked them and the status did not change. The check asks the IMEX daemons themselves.
+- **With this device plugin, one lost GPU takes the whole node out**, and it stays out until the plugin restarts, even after the GPU is back. Xid 48 changes nothing.
+
+`mise run ci` and `check netpol` cover `hgx` only.
+
 ## What is inside
+
+This is the `hgx` lab.
+
 
 | Part | Software | Job |
 |---|---|---|
@@ -108,5 +134,3 @@ NVSentinel needs cert-manager for its automatic repair features. This lab does n
 | `dashboards/` | Grafana dashboards |
 | `lab/` | The Python runner |
 | `docs/` | [Plan](docs/plan.md), [decisions](docs/decisions.md), [test evidence](docs/spikes.md), [Mokka coverage](docs/mokka-coverage.md) |
-
-Still to come: a `rack` scenario (GB300, NVLink domains, simulated network cards) and a `sharing` scenario (MIG slices).

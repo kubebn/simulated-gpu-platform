@@ -94,6 +94,11 @@ NVSentinel in kubernetes mode ran **without cert-manager**; its rendered chart c
 - **ComputeDomain crashes in `GPUCluster` mode by default**, because there is no field for Mokka's substitute device list. Setting `ALT_PROC_DEVICES_PATH` through the supported `kubeletPlugin.env` field fixes it. Two nodes were Ready in about 15 s.
 - Each node downloads the IMEX package from NVIDIA at first start.
 
+Tested again on 2026-12-29 with the finished scenario: `up` took 114 s, about 4.8 GiB in use, all checks passed.
+
+- **`ComputeDomain` Ready does not mean connected.** With a network policy that blocked the IMEX daemons from each other, the domain was still Ready. `nvidia-imex-ctl -N -j` showed 1 of 2 members connected.
+- After one IMEX daemon was deleted, the domain went NotReady and was Ready again after about 4 s.
+
 ## 4b. Sharing scenario (extra check)
 
 - **MIG through DRA fails.** 28 slices are published and scheduled, then the pod cannot start: `/proc/driver/nvidia/capabilities/.../access: no such file`.
@@ -101,6 +106,16 @@ NVSentinel in kubernetes mode ran **without cert-manager**; its rendered chart c
 - A same-NUMA claim was accepted, but all 4 GPUs were on one NUMA node, so this does not prove the constraint.
 - **With the device plugin, MIG works:** 2 GPUs gave 14 slices, 14 pods each got a different one, and a 15th stayed Pending. The plugin needs the privileged start script from Mokka's tests. `nvidia-smi` inside a pod still lists every slice of that GPU.
 - **With the device plugin and whole GPUs, allocation-aware memory works:** 0, then 40448 MiB, then 0 after release. It stayed at 0 with MIG, so the two need separate runs.
+
+Tested again on 2026-12-29 with the finished scenario: `up` took 63 s with MIG and 51 s with whole GPUs.
+
+| Fault on GPU 0 | Device plugin v0.18.2 |
+|---|---|
+| Xid 48 (`ecc_uncorrectable`) | No reaction in 90 to 120 s |
+| Xid 79 (`fallen_off_bus`) | `ERROR_GPU_IS_LOST`, every GPU of the node unhealthy, allocatable 0 within 10 s |
+| `lost`, no Xid | The same |
+
+Healing the GPU did not bring them back (checked for 15 s). A restart of the plugin did. The run was on simulated GPUs, so a real driver may report a lost GPU differently.
 
 ## 5. Memory
 

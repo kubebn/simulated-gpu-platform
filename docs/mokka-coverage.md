@@ -82,7 +82,7 @@ Everything Mokka reports is simulated. No row proves anything about CUDA, NCCL, 
 
 ## Found by the full reading
 
-The main-lab rows were tested on 2026-12-29. The `rack` and `sharing` rows are still planned.
+All rows were tested on 2026-12-29.
 
 | Feature | How | Where | What we learn |
 |---|---|---|---|
@@ -94,11 +94,11 @@ The main-lab rows were tested on 2026-12-29. The `rack` and `sharing` rows are s
 | More Xid codes | `fail ... --xid 63`, `74`, `94`, `95`, `119` | Runbook `GpuXidError`, **tested** | 74, 95 and 119 cordon the node. 63 and 94 do nothing |
 | Xid seen only through NVML | `DCGM_FI_DEV_XID_ERROR` is already collected | Alert `GpuXidError`, **tested** | Also shows Xids that NVSentinel ignores |
 | Reset with NVIDIA's tool | `nvidia-smi -r -i N` | Runbook `GpuMissing`, **tested** | Clears a heat fault. Writes no reset line, so an Xid fault stays open |
-| GPU count of the profile | gb300 has 4 GPUs, h100 has 8 | `rack` | `GpuMissing` must not have a fixed 8 |
-| ComputeDomain without IMEX, or after an IMEX daemon dies | Remove IMEX, or delete one daemon pod | `rack` | Domain status and recovery |
-| Claim that can never be met | Constraint on `resource.kubernetes.io/pcieRoot` | `rack` | How a scheduling failure looks |
-| MIG changed at run time | `nvidia-smi mig ...` | `sharing` | Slices that are visible but not allocatable |
-| Device plugin reacts to an Xid | Inject an Xid | `sharing` | GPU marked unhealthy without NVSentinel |
+| GPU count of the profile | gb300 has 4 GPUs, h100 has 8 | `rack` | **Tested**: `GpuMissing` has no fixed 8, and the checks take the number from the scenario |
+| ComputeDomain after an IMEX daemon dies | Delete one daemon pod | `check rack`, **tested** | NotReady at once, Ready again after about 4 s. Without IMEX installed: not tested |
+| Claim that can never be met | Constraint on `resource.kubernetes.io/pcieRoot` | `check rack`, **tested** | The pod stays Pending with "cannot allocate all claims" |
+| MIG changed at run time | `nvidia-smi mig ...` | `check sharing`, **tested** | The slice is visible but not allocatable |
+| Device plugin reacts to a fault | `fail --mode lost`, or Xid 48 and 79 | `check sharing`, **tested** (Xids once by hand) | A lost GPU, with or without Xid 79, makes all GPUs of the node unhealthy until the plugin restarts. Xid 48 does nothing |
 
 ## Limits to remember
 

@@ -1,6 +1,6 @@
 # Plan: simulated GPU undercloud
 
-Status: **the main lab (milestones 1 to 6 and 9) is done.** `mise run ci` passed on 2026-12-29: 62 minutes, 7.3 GiB peak memory. Next is milestone 8, `rack` and `sharing`. The SRE agent (HolmesGPT) is out of scope for now.
+Status: **all milestones are done, except 7, which was removed.** `mise run ci` passed on 2026-12-29: 62 minutes, 7.3 GiB peak memory. `check rack` and `check sharing` passed the same day. The SRE agent (HolmesGPT) is out of scope for now.
 Evidence: [spikes.md](spikes.md). Reasons: [decisions.md](decisions.md). Mokka features: [mokka-coverage.md](mokka-coverage.md).
 
 ## 1. What we build
@@ -36,7 +36,7 @@ Rules, enforced by the runner before anything is installed:
 | Scenario | GPU profile | Workers | Memory |
 |---|---|---|---|
 | `hgx` | h100 | 3 | 7.2 GiB peak, measured |
-| `rack` | gb300 | 3 | 3.8 GiB measured without optional modules |
+| `rack` | gb300 | 3 | 4.8 GiB, measured without optional modules |
 | `sharing` | h100 | 1 | 1.9 GiB, measured |
 
 The limit stays at 10 GiB.
@@ -366,7 +366,7 @@ Each milestone ends with a green test you can watch.
 - Expected: 14 slices from 2 GPUs
 
 **8.4 Sharing check (milestone test)**
-- Goal: test MIG, allocation-aware memory, and how the device plugin reacts to an Xid. Show that a MIG change at run time is visible but not allocatable.
+- Goal: test MIG, allocation-aware memory, and how the device plugin reacts to a lost GPU. Show that a MIG change at run time is visible but not allocatable.
 - Files: `lab/checks.py`, `manifests/check-slices.yaml`
 - Proof: `mise run check sharing`
 - Expected: 14 pods with 14 different slices and a 15th Pending. In whole-GPU mode, used memory rises and returns to 0

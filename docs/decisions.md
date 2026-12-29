@@ -24,6 +24,8 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 
 | 15 | Network rules limit incoming traffic only, for monitoring, GPU Operator and NVSentinel | Each allowed flow was seen being blocked first, so nothing is guessed. Blocking NVSentinel from DCGM makes it cordon healthy nodes, so that flow must stay open | Limiting outgoing traffic too: many more rules, little gain in a lab |
 | 16 | `GpuMissing` compares a node with its own highest GPU count of the last day | GPU models have different counts (h100 has 8, gb300 has 4), and one hour was too short for a critical alert | A fixed 8 |
+| 17 | IMEX daemons may talk to each other (`allow-imex-peers` in `manifests/netpol-gpu-operator.yaml`), and `check rack` asks the daemons whether they are connected | Without the rule each daemon reached only itself, 1 of 2, while the `ComputeDomain` still said Ready | Trusting the Ready status. Leaving the network policy out on `rack` |
+| 18 | `mig` is a module of its own | MIG and allocation-aware memory cannot run together on Mokka, so `sharing` has two variants | A fourth scenario |
 
 ## Kept from the brief
 
@@ -31,7 +33,7 @@ Newest first inside each table. Evidence for every item is in [spikes.md](spikes
 |---|---|
 | kind, one control plane plus workers | `hgx` and `rack` use three workers, `sharing` uses one |
 | Cilium with kube-proxy replacement | Tested on Kubernetes 1.37.0 |
-| One helmfile that we own, run by `mise`. No Flux, no hosted CI | Tested on `sharing`. Rendered for `hgx` and `rack` |
+| One helmfile that we own, run by `mise`. No Flux, no hosted CI | Tested on all three scenarios |
 | Mokka, latest release, pinned | 0.10.0 |
 | NVSentinel detects, cordons, drains and recovers | Tested |
 | VictoriaMetrics, VictoriaLogs, Grafana. No Prometheus server, no Loki | One chart covers all of it |
