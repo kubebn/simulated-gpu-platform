@@ -134,3 +134,7 @@ NVSentinel needs cert-manager for its automatic repair features. This lab does n
 | `dashboards/` | Grafana dashboards |
 | `lab/` | The Python runner |
 | `docs/` | [Plan](docs/plan.md), [decisions](docs/decisions.md), [test evidence](docs/spikes.md), [Mokka coverage](docs/mokka-coverage.md) |
+
+## Licence
+
+[Apache 2.0](LICENSE). `manifests/device-plugin.yaml` and `manifests/device-plugin-whole.yaml` are adapted from [NVIDIA Mokka](https://github.com/NVIDIA/k8s-test-infra), under the same licence.
