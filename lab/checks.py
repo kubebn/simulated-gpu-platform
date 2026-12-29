@@ -6,6 +6,7 @@ from lab.checks_dashboards import check_dashboards
 from lab.checks_gpu import check_gpu
 from lab.checks_mokka import check_mokka
 from lab.checks_monitoring import check_monitoring
+from lab.checks_quiet import check_quiet_baseline
 from lab.kube import Lab, find_lab
 from lab.scenario import LabError
 
@@ -21,6 +22,7 @@ CHECKS: dict[str, Callable[[Lab], bool]] = {
     "monitoring": check_monitoring,
     "alerts": check_alerts,
     "dashboards": check_dashboards,
+    "quiet": check_quiet_baseline,
 }
 
 
