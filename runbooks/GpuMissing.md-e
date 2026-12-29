@@ -1,0 +1,46 @@
+# GpuMissing
+
+A node reports fewer than 8 GPUs. A GPU has probably fallen off the bus. Urgent: act within minutes.
+
+## What it means
+
+The alert counts the GPUs that the DCGM exporter reports for each node. It fires when the count stays below 8 for 30 seconds. The node still runs. The other GPUs and their workloads keep working. Work that needed the lost GPU has failed.
+
+A lost GPU has no metrics, so it simply disappears from the count. In the test, the alert fired after about 2 minutes (127 s).
+
+The platform acts only if the kernel log shows an Xid (for example Xid 79). Then NVSentinel sets the condition `SysLogsXIDError`, cordons the node within about 15 s and drains it. Without an Xid, NVSentinel sees nothing: the node is not cordoned, and new pods can still land on it.
+
+## Check first
+
+1. Which node, and is it cordoned?
+   `kubectl get nodes`
+   Good: `Ready`. Bad: `SchedulingDisabled` (NVSentinel acted, go on) or `NotReady` (the node itself is down: go to step 4).
+2. Did NVSentinel see a fault?
+   `kubectl get nodehealths`
+   `kubectl get node <node> -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{"\n"}{end}'`
+   Bad: `SysLogsXIDError` in the list. Good (for the alert, bad for you): no `Gpu*` or `SysLogs*` condition. The fault is invisible to NVSentinel, so cordon the node yourself (Fix step 1).
+3. What does the driver see?
+   `kubectl get pods -n gpu-operator -l app=nvidia-dcgm-dra -o wide` to find the DCGM pod on the node, then
+   `kubectl exec -n gpu-operator <dcgm-pod> -- dcgmi discovery -l`
+   Good: 8 GPUs listed. Bad: fewer than 8. Then also run `nvidia-smi -L` and `dmesg | grep -i xid` on the node. Xid 79 or "fallen off the bus" means the GPU is gone.
+4. Is only the exporter at fault?
+   `kubectl get pods -n gpu-operator -l app=nvidia-dcgm-exporter-dra -o wide`
+   Bad: not `Running`, or many restarts. If DCGM lists 8 GPUs and only the exporter is broken, use GpuMetricsLost.md.
+
+## Fix
+
+1. If the node is not cordoned: `kubectl cordon <node>`, then `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`.
+2. GPU gone after an Xid: reset the GPU on the node (`nvidia-smi --gpu-reset -i <gpu>`, when no process uses it). If the reset is refused or the GPU stays missing, reboot the node.
+3. Still missing after the reboot: power off, reseat the GPU or its baseboard connection, and boot again.
+4. Still missing: open a vendor case with the serial number, the Xid line and the `nvidia-smi -q` output. Keep the node cordoned.
+
+## Confirm
+
+1. `dcgmi discovery -l` in the DCGM pod lists 8 GPUs.
+2. NVSentinel clears an Xid fault only after this line appears in the node kernel log: `GPU reset executed: <GPU UUID>, success: true`. A real GPU reset writes it. Check with `dmesg | grep "GPU reset executed"`. In the test the node was uncordoned 14 s after that line.
+3. The alert clears about 30 s after the count is back to 8. `kubectl get nodes` shows no `SchedulingDisabled`.
+
+## Do not
+
+- Do not uncordon the node by hand while `SysLogsXIDError` is still `True`. Workloads land on broken hardware again.
+- Do not restart the DCGM pod to "refresh" the count. It does not bring a lost GPU back.

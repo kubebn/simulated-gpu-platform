@@ -15,6 +15,7 @@ from lab.kube import (
     field,
     kubectl,
 )
+from lab.scenario import REPO_ROOT
 
 VMALERT_SERVICE = "vmalert-vm"
 VMALERT_PORT = 8080
@@ -22,6 +23,8 @@ VMALERT_PORT = 8080
 MODULE_NAMESPACES = {"gpuDra": "gpu-operator", "health": "nvsentinel"}
 REQUIRED_ANNOTATIONS = ("summary", "runbook")
 QUIET_STATE = "inactive"
+RUNBOOKS = REPO_ROOT / "runbooks"
+RUNBOOK_INDEX = "README.md"
 
 
 class AlertManifestError(CheckFailedError):
@@ -55,6 +58,39 @@ def defined_alerts(manifest: Path) -> list[str]:
                 if alert is not None:
                     names.append(as_str(alert, "spec.groups[].rules[].alert"))
     return names
+
+
+def alert_runbooks(manifest: Path) -> dict[str, str | None]:
+    runbooks: dict[str, str | None] = {}
+    for document in yaml.safe_load_all(manifest.read_text()):
+        for group in as_list(field(as_object(document, str(manifest)), "spec", "groups"), "spec.groups"):
+            for rule in as_list(as_object(group, "spec.groups[]").get("rules"), "spec.groups[].rules"):
+                body = as_object(rule, "spec.groups[].rules[]")
+                if body.get("alert") is None:
+                    continue
+                annotations = as_object(body.get("annotations", {}), "spec.groups[].rules[].annotations")
+                runbook = annotations.get("runbook")
+                runbooks[as_str(body["alert"], "spec.groups[].rules[].alert")] = (
+                    as_str(runbook, "annotations.runbook") if runbook else None
+                )
+    return runbooks
+
+
+def runbook_problems(manifests: list[Path], repo_root: Path, runbooks: Path) -> list[str]:
+    # Reads the files only: every alert needs an existing runbook, every runbook needs an alert.
+    problems: list[str] = []
+    alerts: set[str] = set()
+    for manifest in manifests:
+        for name, runbook in alert_runbooks(manifest).items():
+            alerts.add(name)
+            if runbook is None:
+                problems.append(f"{name} in {manifest.name} has no runbook annotation")
+            elif not (repo_root / runbook).is_file():
+                problems.append(f"{name} in {manifest.name} points to {runbook}, which is not a file")
+    for file in sorted(runbooks.glob("*.md")):
+        if file.name != RUNBOOK_INDEX and file.stem not in alerts:
+            problems.append(f"{file.name} belongs to no alert in manifests/alerts-*.yaml")
+    return problems
 
 
 def expected_alerts(lab: Lab) -> list[str]:
@@ -108,6 +144,7 @@ def check_metadata(lab: Lab) -> None:
             missing.append("label severity")
         if missing:
             problems.append(f"{rule.get('name')} lacks {missing}")
+    problems.extend(runbook_problems(sorted(MANIFESTS.glob("alerts-*.yaml")), REPO_ROOT, RUNBOOKS))
     if problems:
         raise CheckFailedError("; ".join(problems))
 
@@ -134,7 +171,10 @@ def check_alerts(lab: Lab) -> bool:
             "every alert in manifests/alerts-*.yaml that applies is loaded in vmalert without error",
             check_loaded,
         ),
-        ("every alert has a severity label and summary and runbook annotations", check_metadata),
+        (
+            "every alert has a severity, a summary and an existing runbook; every runbook has an alert",
+            check_metadata,
+        ),
         ("no alert is pending or firing", check_becomes_quiet),
     ]
     return run_checks(lab, checks)
