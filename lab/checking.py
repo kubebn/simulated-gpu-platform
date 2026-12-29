@@ -52,16 +52,23 @@ def worker_names(lab: Lab) -> list[str]:
     return sorted(item_name(node) for node in nodes(lab) if CONTROL_PLANE_LABEL not in node_labels(node))
 
 
+def check_failure(lab: Lab, check: Callable[[Lab], None]) -> str | None:
+    try:
+        check(lab)
+    except (CheckFailedError, CommandError, UnexpectedJsonError) as error:
+        return str(error)
+    return None
+
+
 def run_checks(lab: Lab, checks: list[Check]) -> bool:
     passed = True
     for what, check in checks:
-        try:
-            check(lab)
-        except (CheckFailedError, CommandError, UnexpectedJsonError) as error:
-            print(f"FAIL {what}: {error}")
-            passed = False
-        else:
+        failure = check_failure(lab, check)
+        if failure is None:
             print(f"ok {what}")
+        else:
+            print(f"FAIL {what}: {failure}")
+            passed = False
     return passed
 
 

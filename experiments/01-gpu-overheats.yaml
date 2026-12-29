@@ -1,0 +1,15 @@
+id: "01"
+name: GPU overheats, then cools
+scenario: hgx
+needs: [gpuDra, health]
+target: workload-gpu
+inject:
+  - {ctl: "temp 142"}
+expect:
+  condition: GpuThermalMarginWatch
+  cordoned: target
+  workload_moves: true
+  alerts: []
+recover:
+  - {ctl: "reset"}
+timeouts: {detect: 120, drain: 60, recover: 90}

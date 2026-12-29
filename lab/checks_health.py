@@ -279,22 +279,24 @@ def require_health_module(lab: Lab) -> None:
         raise HealthModuleOffError("the module health is off in this cluster, so there is nothing to check")
 
 
+HEALTH_CHECKS: list[Check] = [
+    (
+        "NVSentinel DaemonSets have the expected pod numbers, Deployments are available, "
+        "only per-node agents run on workers",
+        check_workloads,
+    ),
+    ("no cert-manager CRD or namespace and no database pod", check_no_cert_manager_no_database),
+    ("circuit breaker CLOSED, and the metric agrees when monitoring is on", check_circuit_breaker),
+    (
+        "no node cordoned, no quarantine label, no True Gpu*/SysLog* condition, no open fault",
+        check_nothing_wrong,
+    ),
+]
+
+
 def check_health(lab: Lab) -> bool:
     require_health_module(lab)
-    checks: list[Check] = [
-        (
-            "NVSentinel DaemonSets have the expected pod numbers, Deployments are available, "
-            "only per-node agents run on workers",
-            check_workloads,
-        ),
-        ("no cert-manager CRD or namespace and no database pod", check_no_cert_manager_no_database),
-        ("circuit breaker CLOSED, and the metric agrees when monitoring is on", check_circuit_breaker),
-        (
-            "no node cordoned, no quarantine label, no True Gpu*/SysLog* condition, no open fault",
-            check_nothing_wrong,
-        ),
-    ]
-    return run_checks(lab, checks)
+    return run_checks(lab, HEALTH_CHECKS)
 
 
 def check_restart_is_no_fault(lab: Lab) -> bool:
