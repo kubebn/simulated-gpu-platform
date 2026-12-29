@@ -1,11 +1,13 @@
 from lab.checking import (
     GPU_UUID,
-    GPUS_PER_NODE,
     Check,
     CheckFailedError,
     delete_namespace,
+    gpus_per_node,
+    require_module_on,
     require_no_namespace,
     run_checks,
+    scenario_modules,
     worker_names,
 )
 from lab.cluster import worker_count
@@ -62,9 +64,13 @@ def check_no_device_plugin(lab: Lab) -> None:
         raise CheckFailedError("; ".join(problems))
 
 
-def gpu_slices(lab: Lab) -> list[JsonObject]:
+def driver_slices(lab: Lab, driver: str) -> list[JsonObject]:
     slices = list_items(kubectl_json(lab, ["get", "resourceslices"]))
-    return [item for item in slices if field(item, "spec", "driver") == GPU_DRIVER]
+    return [item for item in slices if field(item, "spec", "driver") == driver]
+
+
+def gpu_slices(lab: Lab) -> list[JsonObject]:
+    return driver_slices(lab, GPU_DRIVER)
 
 
 def slice_node(resource_slice: JsonObject) -> str:
@@ -91,6 +97,7 @@ def device_attributes(device: JsonObject) -> JsonObject:
 def check_slices(lab: Lab) -> None:
     workers = worker_names(lab)
     expected_workers = worker_count(lab.scenario)
+    expected_devices = gpus_per_node(lab)
     per_node: dict[str, list[JsonObject]] = {}
     for resource_slice in gpu_slices(lab):
         per_node.setdefault(slice_node(resource_slice), []).append(resource_slice)
@@ -101,8 +108,8 @@ def check_slices(lab: Lab) -> None:
         slices = per_node.get(node, [])
         if len(slices) != 1:
             problems.append(f"{node}: {len(slices)} {GPU_DRIVER} ResourceSlices, expected 1")
-        elif len(slice_devices(slices[0])) != GPUS_PER_NODE:
-            problems.append(f"{node}: {len(slice_devices(slices[0]))} devices, expected {GPUS_PER_NODE}")
+        elif len(slice_devices(slices[0])) != expected_devices:
+            problems.append(f"{node}: {len(slice_devices(slices[0]))} devices, expected {expected_devices}")
     unexpected = sorted(node for node in per_node if node not in workers)
     if unexpected:
         problems.append(f"{GPU_DRIVER} ResourceSlices on non-worker nodes: {unexpected}")
@@ -187,14 +194,7 @@ def pod_unschedulable(pod: JsonObject) -> bool:
 
 
 def check_gpu_capacity(lab: Lab) -> None:
-    gpus = worker_count(lab.scenario) * GPUS_PER_NODE
-    deployment = kubectl_json(lab, ["get", "deployment", "gpus", "-n", GPU_NAMESPACE])
-    replicas = as_int(field(deployment, "spec", "replicas"), "spec.replicas")
-    if replicas + 1 != gpus + SURPLUS_PODS:
-        raise CheckFailedError(
-            f"manifests/check-gpu.yaml asks for {replicas + 1} GPUs, expected workers*{GPUS_PER_NODE}+"
-            f"{SURPLUS_PODS} = {gpus + SURPLUS_PODS}; fix replicas in the manifest"
-        )
+    gpus = worker_count(lab.scenario) * gpus_per_node(lab)
     try:
         kubectl(
             lab,
@@ -247,14 +247,18 @@ def check_allocations(lab: Lab) -> None:
         raise CheckFailedError("; ".join(problems))
 
 
-GPU_CHECKS: list[Check] = [
-    ("no NVIDIA device plugin DaemonSet and no node advertises nvidia.com/gpu", check_no_device_plugin),
-    (f"every worker publishes one {GPU_DRIVER} ResourceSlice with {GPUS_PER_NODE} devices", check_slices),
-    ("every device has pcieRoot and numaNode, NUMA nodes 0 and 1 on every worker", check_topology),
-    ("one-gpu: nvidia-smi -L shows exactly the device allocated to it", check_one_gpu_device),
-    (f"every GPU is used, {SURPLUS_PODS} surplus pods are Pending and Unschedulable", check_gpu_capacity),
-    ("allocated devices are all different and equal the published devices", check_allocations),
-]
+def gpu_checks(lab: Lab) -> list[Check]:
+    return [
+        ("no NVIDIA device plugin DaemonSet and no node advertises nvidia.com/gpu", check_no_device_plugin),
+        (
+            f"every worker publishes one {GPU_DRIVER} ResourceSlice with {gpus_per_node(lab)} devices",
+            check_slices,
+        ),
+        ("every device has pcieRoot and numaNode, NUMA nodes 0 and 1 on every worker", check_topology),
+        ("one-gpu: nvidia-smi -L shows exactly the device allocated to it", check_one_gpu_device),
+        (f"every GPU is used, {SURPLUS_PODS} surplus pods are Pending and Unschedulable", check_gpu_capacity),
+        ("allocated devices are all different and equal the published devices", check_allocations),
+    ]
 
 
 def deploy_gpu_workload(lab: Lab) -> None:
@@ -264,13 +268,18 @@ def deploy_gpu_workload(lab: Lab) -> None:
     except CommandError as error:
         raise CheckFailedError(f"pod one-gpu did not become Ready in 120s: {error}") from error
     kubectl(lab, ["apply", "-f", str(GPU_MANIFEST), "-l", f"{STAGE_LABEL}=second"])
+    # The manifest holds the replicas of hgx; every GPU gets a pod, one of them is one-gpu, plus the surplus.
+    gpus = worker_count(lab.scenario) * gpus_per_node(lab)
+    replicas = gpus + SURPLUS_PODS - 1
+    kubectl(lab, ["scale", "deployment/gpus", "-n", GPU_NAMESPACE, f"--replicas={replicas}"])
 
 
 def check_gpu(lab: Lab) -> bool:
+    require_module_on(lab, "gpu", "gpuDra", scenario_modules(lab).gpuDra)
     require_no_namespace(lab, GPU_NAMESPACE)
     try:
         deploy_gpu_workload(lab)
-        return run_checks(lab, GPU_CHECKS)
+        return run_checks(lab, gpu_checks(lab))
     finally:
         delete_namespace(lab, GPU_NAMESPACE)
         left = list_items(kubectl_json(lab, ["get", "resourceclaims", "-n", GPU_NAMESPACE]))

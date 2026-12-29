@@ -1,0 +1,4 @@
+# mig: true gives MIG slices; start the other variant, whole GPUs with allocation-aware memory, with: up sharing --without mig
+profile: h100
+gpusPerNode: 2
+modules: {gpuDra: false, gpuPlugin: true, monitoring: false, health: false, nic: false, computeDomain: false, mig: true}

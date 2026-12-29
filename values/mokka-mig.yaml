@@ -1,0 +1,8 @@
+# The boards boot partitioned: a MIG install names its own layout, and one slice size on every board is what
+# the device plugin's --mig-strategy=single needs. 1g.10gb is the smallest slice of h100. Allocation-aware
+# memory stays at 0 with MIG, which is why whole GPUs are a separate variant.
+gpu:
+  mig:
+    enabled: true
+    gpuInstances:
+      - {profile: 1g.10gb, count: 7}

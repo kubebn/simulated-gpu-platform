@@ -1,0 +1,7 @@
+# The dranet chart ships no DeviceClass, and claims for NICs need one.
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata: {name: dranet}
+spec:
+  selectors:
+    - cel: {expression: 'device.driver == "dra.net"'}

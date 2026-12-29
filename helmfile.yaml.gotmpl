@@ -1,5 +1,7 @@
 environments:
   hgx: {values: [scenarios/hgx.yaml]}
+  rack: {values: [scenarios/rack.yaml]}
+  sharing: {values: [scenarios/sharing.yaml]}
 ---
 kubeContext: kind-{{ .Environment.Name }}
 helmDefaults: {wait: true, timeout: 600}
@@ -18,7 +20,18 @@ releases:
     chart: oci://ghcr.io/nvidia/k8s-test-infra/chart/nvml-mock
     version: 0.10.0
     needs: [kube-system/cilium]
-    values: [values/mokka.yaml, {gpu: {profile: {{ .Values.profile }}}, nodeSelector: {gpu-pool: {{ .Values.profile }}}}]
+    values:
+      - values/mokka.yaml
+      - {gpu: {profile: {{ .Values.profile }}}, nodeSelector: {gpu-pool: {{ .Values.profile }}}}
+{{- if .Values.modules.computeDomain }}
+      - values/mokka-rack.yaml
+{{- end }}
+{{- if .Values.modules.gpuPlugin }}
+      - values/mokka-sharing.yaml
+{{- end }}
+{{- if .Values.modules.mig }}
+      - values/mokka-mig.yaml
+{{- end }}
   - name: vm
     namespace: monitoring
     createNamespace: true
@@ -35,7 +48,13 @@ releases:
     installed: {{ .Values.modules.gpuDra }}
     wait: false        # readiness is checked by the runner: the DCGM image is 2.86 GB per node, and the exporter restarts until DCGM is up
     needs: [mokka/nvml-mock]
-    values: [values/gpu-operator.yaml]
+    values:
+      - values/gpu-operator.yaml
+      # DCGM and its exporter feed monitoring and NVSentinel; without them nothing needs the 2.86 GB image.
+      - {dcgm: {enabled: {{ or .Values.modules.monitoring .Values.modules.health }}}, dcgmExporter: {enabled: {{ or .Values.modules.monitoring .Values.modules.health }}}}
+{{- if .Values.modules.computeDomain }}
+      - values/compute-domain.yaml
+{{- end }}
   - name: nvsentinel
     namespace: nvsentinel
     chart: oci://ghcr.io/nvidia/nvsentinel
@@ -43,3 +62,11 @@ releases:
     installed: {{ .Values.modules.health }}
     needs: [gpu-operator/gpu-operator]
     values: [values/nvsentinel.yaml]
+  - name: dranet
+    namespace: dranet
+    createNamespace: true
+    chart: oci://registry.k8s.io/networking/charts/dranet
+    version: v1.5.0
+    installed: {{ .Values.modules.nic }}
+    needs: [mokka/nvml-mock]
+    values: [values/dranet.yaml]

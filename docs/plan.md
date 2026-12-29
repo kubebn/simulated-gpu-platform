@@ -23,11 +23,13 @@ A scenario is a small file that lists modules. A test starts only what it needs.
 | `health` | NVSentinel | yes | optional | - |
 | `nic` | dranet | - | yes | - |
 | `computeDomain` | IMEX support in the DRA driver | - | yes | - |
+| `mig` | MIG slices on every GPU, for the device plugin. Off: whole GPUs with allocation-aware memory | - | - | yes (`up sharing --without mig` for the other variant) |
 
 Rules, enforced by the runner before anything is installed:
 
 - `gpuDra` and `gpuPlugin` are never both on.
-- `health`, `nic` and `computeDomain` need `gpuDra`.
+- `health`, `nic` and `computeDomain` need `gpuDra`. `mig` needs `gpuPlugin`.
+- The scenario file also names the GPU `profile` and `gpusPerNode`, which the checks use instead of fixed numbers.
 - An experiment lists the modules it needs, and refuses to run if one is off.
 - One scenario runs at a time.
 

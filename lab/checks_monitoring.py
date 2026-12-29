@@ -3,9 +3,9 @@ import time
 from collections.abc import Callable
 
 from lab.checking import (
-    GPUS_PER_NODE,
     Check,
     CheckFailedError,
+    gpus_per_node,
     run_checks,
     worker_names,
 )
@@ -124,7 +124,7 @@ def gpus_per_worker(lab: Lab) -> None:
     counts = {
         sample_labels(sample)["hostname"]: sample_value(sample) for sample in metric_query(lab, expression)
     }
-    expected = {name: float(GPUS_PER_NODE) for name in worker_names(lab)}
+    expected = {name: float(gpus_per_node(lab)) for name in worker_names(lab)}
     if counts != expected:
         raise CheckFailedError(f"GPUs per hostname {counts}, expected {expected}")
 
@@ -198,7 +198,7 @@ def is_agent(pod: JsonObject) -> bool:
 def check_monitoring(lab: Lab) -> bool:
     gpu_check: Check
     if gpu_operator_installed(lab):
-        gpu_check = (f"{GPUS_PER_NODE} GPUs per worker in the DCGM metrics", check_gpus)
+        gpu_check = (f"{gpus_per_node(lab)} GPUs per worker in the DCGM metrics", check_gpus)
     else:
         gpu_check = ("GPUs per worker in the DCGM metrics skipped: gpuDra is off", check_gpus_skipped)
     checks: list[Check] = [

@@ -34,6 +34,7 @@ metadata:
   namespace: check-gpu
   labels: {stage: second}
 spec:
+  # The number for hgx: 24 GPUs + 2 surplus - 1 for one-gpu. lab/checks_gpu.py scales it to the scenario.
   replicas: 25
   selector:
     matchLabels: {app: gpus}

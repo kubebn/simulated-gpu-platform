@@ -4,8 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from lab.checks_health import NODE_HEALTH_RESOURCE, nvsentinel_pods
-from lab.checks_mokka import MOKKA_CONTAINER, MOKKA_NAMESPACE
-from lab.cluster import NVSENTINEL_NAMESPACE, tool_env
+from lab.cluster import MOKKA_CONTAINER, MOKKA_NAMESPACE, NVSENTINEL_NAMESPACE, tool_env
 from lab.command import CommandError, run_command
 from lab.experiment_file import Experiment
 from lab.inject import Target, mokka_pod_name

@@ -8,6 +8,7 @@ from lab.checking import (
     require_no_namespace,
     run_checks,
 )
+from lab.cluster import worker_count
 from lab.command import CommandError
 from lab.kube import (
     JsonObject,
@@ -31,7 +32,6 @@ from lab.scenario import REPO_ROOT
 
 NAMESPACE = "check-core"
 MANIFEST = REPO_ROOT / "manifests" / "check-web.yaml"
-WEB_REPLICAS = 3
 REQUEST_COUNT = 30
 SERVICE_CONVERGENCE_SECONDS = 10
 KUBE_PROXY_REPLACEMENT = re.compile(r"^KubeProxyReplacement:\s+True\b", re.MULTILINE)
@@ -131,31 +131,36 @@ def check_node_port(lab: Lab) -> None:
 
 def check_pods_spread(lab: Lab) -> None:
     placement = {item_name(pod): pod_node(pod) for pod in web_pods(lab)}
-    if len(placement) != WEB_REPLICAS or len(set(placement.values())) != WEB_REPLICAS:
-        raise CheckFailedError(f"expected {WEB_REPLICAS} pods on different nodes: {placement}")
+    workers = worker_count(lab.scenario)
+    if len(placement) != workers or len(set(placement.values())) != workers:
+        raise CheckFailedError(f"expected {workers} pods on different nodes: {placement}")
 
 
 def deploy_workload(lab: Lab) -> None:
     kubectl(lab, ["apply", "-f", str(MANIFEST)])
+    # One pod per worker, so that every worker is tested; the pods spread over different nodes.
+    kubectl(lab, ["scale", "deployment/web", "-n", NAMESPACE, f"--replicas={worker_count(lab.scenario)}"])
     kubectl(lab, ["rollout", "status", "deployment/web", "-n", NAMESPACE, "--timeout=180s"])
     kubectl(lab, ["wait", "--for=condition=Ready", "pod/probe", "-n", NAMESPACE, "--timeout=180s"])
 
 
-CORE_CHECKS: list[Check] = [
-    ("all nodes Ready", check_nodes_ready),
-    ("no kube-proxy DaemonSet", check_no_kube_proxy),
-    ("no KUBE-SVC iptables rules on any node", check_no_kube_svc_rules),
-    ("Cilium KubeProxyReplacement True", check_cilium_replacement),
-    (f"DNS and ClusterIP: {REQUEST_COUNT} requests reach all {WEB_REPLICAS} pods", check_dns_and_cluster_ip),
-    ("NodePort answers on every node", check_node_port),
-    (f"{WEB_REPLICAS} web pods on different nodes", check_pods_spread),
-]
+def core_checks(lab: Lab) -> list[Check]:
+    workers = worker_count(lab.scenario)
+    return [
+        ("all nodes Ready", check_nodes_ready),
+        ("no kube-proxy DaemonSet", check_no_kube_proxy),
+        ("no KUBE-SVC iptables rules on any node", check_no_kube_svc_rules),
+        ("Cilium KubeProxyReplacement True", check_cilium_replacement),
+        (f"DNS and ClusterIP: {REQUEST_COUNT} requests reach all {workers} pods", check_dns_and_cluster_ip),
+        ("NodePort answers on every node", check_node_port),
+        (f"{workers} web pods on different nodes", check_pods_spread),
+    ]
 
 
 def check_core(lab: Lab) -> bool:
     require_no_namespace(lab, NAMESPACE)
     try:
         deploy_workload(lab)
-        return run_checks(lab, CORE_CHECKS)
+        return run_checks(lab, core_checks(lab))
     finally:
         delete_namespace(lab, NAMESPACE)

@@ -1,14 +1,14 @@
 from lab.checking import (
     CONTROL_PLANE_LABEL,
     GPU_UUID,
-    GPUS_PER_NODE,
     Check,
     CheckFailedError,
+    gpus_per_node,
     node_labels,
     pod_ready,
     run_checks,
 )
-from lab.cluster import worker_count
+from lab.cluster import MOKKA_CONTAINER, MOKKA_NAMESPACE, MOKKA_SELECTOR, worker_count
 from lab.kube import (
     JsonObject,
     Lab,
@@ -24,17 +24,19 @@ from lab.kube import (
     nodes,
     pod_node,
 )
+from lab.scenario import load_scenario
 
-MOKKA_NAMESPACE = "mokka"
-MOKKA_SELECTOR = "app.kubernetes.io/name=nvml-mock"
-MOKKA_CONTAINER = "node-agent"
 MOKKA_KMSG_ENV = "MOCK_NVML_KMSG"
 GPU_POOL_LABEL = "gpu-pool"
-GPU_MODEL = "H100"
 
 
 def mokka_pods(lab: Lab) -> list[JsonObject]:
     return list_items(kubectl_json(lab, ["get", "pods", "-n", MOKKA_NAMESPACE, "-l", MOKKA_SELECTOR]))
+
+
+def gpu_model(lab: Lab) -> str:
+    # nvidia-smi names the board after the profile, for example "NVIDIA H100 80GB HBM3".
+    return load_scenario(lab.scenario).profile.upper()
 
 
 def gpu_listing(lab: Lab, pod: JsonObject) -> list[str]:
@@ -43,6 +45,11 @@ def gpu_listing(lab: Lab, pod: JsonObject) -> list[str]:
         ["exec", "-n", MOKKA_NAMESPACE, item_name(pod), "-c", MOKKA_CONTAINER, "--", "nvidia-smi", "-L"],
     )
     return [line for line in output.splitlines() if line.strip()]
+
+
+def board_lines(lab: Lab, pod: JsonObject) -> list[str]:
+    # With MIG, the lines of the slices follow their board, indented.
+    return [line for line in gpu_listing(lab, pod) if line.startswith("GPU ")]
 
 
 def check_mokka_pods(lab: Lab) -> None:
@@ -75,24 +82,26 @@ def check_mokka_gpu_list(lab: Lab) -> None:
     pods = mokka_pods(lab)
     if not pods:
         raise CheckFailedError("no Mokka pods")
+    expected = gpus_per_node(lab)
+    model = gpu_model(lab)
     problems: list[str] = []
     for pod in pods:
-        lines = gpu_listing(lab, pod)
-        wrong_model = [line for line in lines if GPU_MODEL not in line]
-        if len(lines) != GPUS_PER_NODE or wrong_model:
+        lines = board_lines(lab, pod)
+        wrong_model = [line for line in lines if model not in line]
+        if len(lines) != expected or wrong_model:
             problems.append(
-                f"{pod_node(pod)}: {len(lines)} GPUs, expected {GPUS_PER_NODE} of {GPU_MODEL}; "
-                f"lines without {GPU_MODEL}: {wrong_model}"
+                f"{pod_node(pod)}: {len(lines)} GPUs, expected {expected} of {model}; "
+                f"lines without {model}: {wrong_model}"
             )
     if problems:
         raise CheckFailedError("; ".join(problems))
 
 
 def check_mokka_unique_uuids(lab: Lab) -> None:
-    expected = worker_count(lab.scenario) * GPUS_PER_NODE
+    expected = worker_count(lab.scenario) * gpus_per_node(lab)
     uuids: list[str] = []
     for pod in mokka_pods(lab):
-        for line in gpu_listing(lab, pod):
+        for line in board_lines(lab, pod):
             match = GPU_UUID.search(line)
             if match is None:
                 raise CheckFailedError(f"{pod_node(pod)}: no GPU UUID in nvidia-smi line {line!r}")
@@ -145,13 +154,17 @@ def check_mokka_kernel_log(lab: Lab) -> None:
         raise CheckFailedError("; ".join(problems))
 
 
-MOKKA_CHECKS: list[Check] = [
-    ("one Ready Mokka pod on every gpu-pool node, none on the control plane", check_mokka_pods),
-    (f"nvidia-smi -L lists {GPUS_PER_NODE} {GPU_MODEL} GPUs in every Mokka pod", check_mokka_gpu_list),
-    ("all GPU UUIDs are different across nodes", check_mokka_unique_uuids),
-    (f"kernel log enabled ({MOKKA_KMSG_ENV} set) on every Mokka DaemonSet", check_mokka_kernel_log),
-]
+def mokka_checks(lab: Lab) -> list[Check]:
+    return [
+        ("one Ready Mokka pod on every gpu-pool node, none on the control plane", check_mokka_pods),
+        (
+            f"nvidia-smi -L lists {gpus_per_node(lab)} {gpu_model(lab)} GPUs in every Mokka pod",
+            check_mokka_gpu_list,
+        ),
+        ("all GPU UUIDs are different across nodes", check_mokka_unique_uuids),
+        (f"kernel log enabled ({MOKKA_KMSG_ENV} set) on every Mokka DaemonSet", check_mokka_kernel_log),
+    ]
 
 
 def check_mokka(lab: Lab) -> bool:
-    return run_checks(lab, MOKKA_CHECKS)
+    return run_checks(lab, mokka_checks(lab))

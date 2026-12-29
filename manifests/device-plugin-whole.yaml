@@ -1,0 +1,57 @@
+# Copyright 2026 NVIDIA CORPORATION
+# SPDX-License-Identifier: Apache-2.0
+#
+# Device plugin DaemonSet for the whole-GPU variant of the sharing scenario (up sharing --without mig): the same
+# DaemonSet as manifests/device-plugin.yaml without MIG, which is the command and the arguments that differ. Tested
+# as that file with command and args replaced (spikes.md, 4b): used memory went 0, 40448 MiB, 0 for one pod.
+# Needs Mokka's allocation watcher (values/mokka-sharing.yaml), and no MIG layout: allocation-aware memory stays
+# at 0 with MIG.
+#
+# The nodeSelector must select the nodes Mokka runs on (see manifests/device-plugin.yaml).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-device-plugin-mock
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      name: nvidia-device-plugin-mock
+  template:
+    metadata:
+      labels:
+        name: nvidia-device-plugin-mock
+    spec:
+      nodeSelector:
+        gpu-pool: h100
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: nvidia-device-plugin
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.18.2@sha256:b5788e29e7ae5272de8de863ebe386d6611e608421a6ecc5b4e7d5952aba637f
+          command: [nvidia-device-plugin]
+          args:
+            - "--nvidia-driver-root=/var/lib/nvml-mock/driver"
+            - "--driver-root-ctr-path=/var/lib/nvml-mock/driver"
+            - "--device-discovery-strategy=nvml"
+            # Whole GPUs: one nvidia.com/gpu per board, which is what allocation-aware memory follows.
+            - "--mig-strategy=none"
+            # MEP-0002: deliver the allocated GPU's device nodes into the container. Without this the allocation
+            # leaves no evidence in the container spec, and Mokka's NRI plugin cannot tell which GPU a pod got.
+            - "--pass-device-specs=true"
+          securityContext:
+            # Privileged as in Mokka's own device plugin manifest (device-plugin-mock.yaml); not tried without.
+            privileged: true
+          volumeMounts:
+            - name: mock-root
+              mountPath: /var/lib/nvml-mock
+              readOnly: true
+            - name: device-plugins
+              mountPath: /var/lib/kubelet/device-plugins
+      volumes:
+        - name: mock-root
+          hostPath:
+            path: /var/lib/nvml-mock
+        - name: device-plugins
+          hostPath:
+            path: /var/lib/kubelet/device-plugins

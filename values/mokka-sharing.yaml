@@ -1,0 +1,4 @@
+# Two boards per node, so that MIG gives 2 x 7 = 14 slices. gpusPerNode in scenarios/sharing.yaml must say the same.
+gpu: {count: 2}
+# Needed for allocation-aware memory: used memory follows the pods that got a GPU.
+allocationWatcher: {enabled: true}

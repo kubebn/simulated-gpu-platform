@@ -1,0 +1,129 @@
+# Applied as a whole by lab/checks_rack.py. Node names are the ones kind gives the workers in clusters/rack.yaml;
+# rack-worker and rack-worker2 are one NVLink domain in values/mokka-rack.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: check-rack
+---
+# One GPU and one RDMA NIC on the same NUMA node.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: gpu-nic, namespace: check-rack}
+spec:
+  spec:
+    devices:
+      requests:
+        - {name: gpu, exactly: {deviceClassName: gpu.nvidia.com, count: 1}}
+        - name: nic
+          exactly:
+            deviceClassName: dranet
+            count: 1
+            selectors: [{cel: {expression: 'device.attributes["dra.net"].rdma'}}]
+      constraints: [{matchAttribute: resource.kubernetes.io/numaNode}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gpu-nic, namespace: check-rack}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: app
+      image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        claims: [{name: devices}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+  resourceClaims: [{name: devices, resourceClaimTemplateName: gpu-nic}]
+---
+# A claim that should never be met: Mokka's docs say that on a GB300 tray no GPU shares a PCIe root with a NIC.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata: {name: gpu-nic-same-pcie-root, namespace: check-rack}
+spec:
+  spec:
+    devices:
+      requests:
+        - {name: gpu, exactly: {deviceClassName: gpu.nvidia.com, count: 1}}
+        - name: nic
+          exactly:
+            deviceClassName: dranet
+            count: 1
+            selectors: [{cel: {expression: 'device.attributes["dra.net"].rdma'}}]
+      constraints: [{matchAttribute: resource.kubernetes.io/pcieRoot}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gpu-nic-same-pcie-root, namespace: check-rack}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: app
+      image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        claims: [{name: devices}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+  resourceClaims: [{name: devices, resourceClaimTemplateName: gpu-nic-same-pcie-root}]
+---
+# A ComputeDomain over the two nodes of one NVLink domain, with one pod on each. The controller creates the
+# ResourceClaimTemplate named below and one IMEX daemon per node.
+apiVersion: resource.nvidia.com/v1beta1
+kind: ComputeDomain
+metadata: {name: rack-1, namespace: check-rack}
+spec:
+  numNodes: 2
+  channel: {resourceClaimTemplate: {name: rack-1-channel}, allocationMode: Single}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: imex-rack-worker, namespace: check-rack}
+spec:
+  terminationGracePeriodSeconds: 1
+  nodeSelector: {kubernetes.io/hostname: rack-worker}
+  containers:
+    - name: app
+      image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        claims: [{name: channel}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+  resourceClaims: [{name: channel, resourceClaimTemplateName: rack-1-channel}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: imex-rack-worker2, namespace: check-rack}
+spec:
+  terminationGracePeriodSeconds: 1
+  nodeSelector: {kubernetes.io/hostname: rack-worker2}
+  containers:
+    - name: app
+      image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+      command: [sleep, infinity]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        claims: [{name: channel}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        seccompProfile: {type: RuntimeDefault}
+  resourceClaims: [{name: channel, resourceClaimTemplateName: rack-1-channel}]

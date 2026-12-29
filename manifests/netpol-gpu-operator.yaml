@@ -32,3 +32,14 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: nvsentinel}}
           podSelector: {matchLabels: {app.kubernetes.io/name: gpu-health-monitor}}
       ports: [{port: 5555}]
+---
+# The IMEX daemons of a ComputeDomain (scenario rack) talk to each other. Without such pods this rule does nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-imex-peers, namespace: gpu-operator}
+spec:
+  podSelector: {matchExpressions: [{key: resource.nvidia.com/computeDomain, operator: Exists}]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: resource.nvidia.com/computeDomain, operator: Exists}]}

@@ -9,6 +9,8 @@ from lab.checks_mokka import check_mokka
 from lab.checks_monitoring import check_monitoring
 from lab.checks_netpol import check_netpol
 from lab.checks_quiet import check_quiet_baseline
+from lab.checks_rack import check_rack
+from lab.checks_sharing import check_sharing
 from lab.kube import Lab, find_lab
 from lab.scenario import LabError
 
@@ -28,6 +30,8 @@ CHECKS: dict[str, Callable[[Lab], bool]] = {
     "netpol": check_netpol,
     "dcgm-restart": check_restart_is_no_fault,
     "quiet": check_quiet_baseline,
+    "rack": check_rack,
+    "sharing": check_sharing,
 }
 
 

@@ -12,8 +12,8 @@ from lab.checks_health import (
     cordoned,
     fault_conditions,
 )
-from lab.checks_mokka import MOKKA_CONTAINER, MOKKA_NAMESPACE, gpu_listing, mokka_pods
-from lab.cluster import NVSENTINEL_NAMESPACE, scenario_config
+from lab.checks_mokka import gpu_listing, mokka_pods
+from lab.cluster import MOKKA_CONTAINER, MOKKA_NAMESPACE, NVSENTINEL_NAMESPACE, scenario_config
 from lab.kube import (
     JsonObject,
     Lab,

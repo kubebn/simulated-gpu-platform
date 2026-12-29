@@ -8,15 +8,15 @@ from lab.kube import (
     UnexpectedJsonError,
     as_list,
     as_object,
+    as_str,
     field,
     item_name,
     kubectl,
     nodes,
 )
-from lab.scenario import LabError
+from lab.scenario import LabError, Modules, load_scenario
 
 CONTROL_PLANE_LABEL = "node-role.kubernetes.io/control-plane"
-GPUS_PER_NODE = 8
 GPU_UUID = re.compile(r"\(UUID: (GPU-[0-9a-fA-F-]+)\)")
 
 
@@ -32,7 +32,26 @@ class ClusterConfigError(LabError):
     pass
 
 
+class MissingModuleError(LabError):
+    pass
+
+
 Check = tuple[str, Callable[[Lab], None]]
+
+
+def gpus_per_node(lab: Lab) -> int:
+    return load_scenario(lab.scenario).gpusPerNode
+
+
+def scenario_modules(lab: Lab) -> Modules:
+    return load_scenario(lab.scenario).modules
+
+
+def require_module_on(lab: Lab, check: str, module: str, on: bool) -> None:
+    if not on:
+        raise MissingModuleError(
+            f"check {check} needs the module {module}, which is off in scenarios/{lab.scenario}.yaml"
+        )
 
 
 def pod_ready(pod: JsonObject) -> bool:
@@ -42,6 +61,17 @@ def pod_ready(pod: JsonObject) -> bool:
         if entry.get("type") == "Ready":
             return entry.get("status") == "True"
     return False
+
+
+def unschedulable_message(pod: JsonObject) -> str | None:
+    conditions = field(pod, "status", "conditions")
+    if conditions is None:
+        return None
+    for condition in as_list(conditions, "status.conditions"):
+        entry = as_object(condition, "status.conditions[]")
+        if entry.get("type") == "PodScheduled" and entry.get("reason") == "Unschedulable":
+            return as_str(entry.get("message"), "PodScheduled message")
+    return None
 
 
 def node_labels(node: JsonObject) -> JsonObject:

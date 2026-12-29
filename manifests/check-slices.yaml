@@ -1,0 +1,31 @@
+# Applied by lab/checks_sharing.py, which sets the replicas: one more than the node has to give.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: check-sharing
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: slices, namespace: check-sharing}
+spec:
+  replicas: 0
+  selector:
+    matchLabels: {app: slices}
+  template:
+    metadata:
+      labels: {app: slices}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+          command: [sleep, infinity]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {nvidia.com/gpu: 1}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}

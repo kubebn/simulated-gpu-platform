@@ -7,10 +7,10 @@ from pathlib import Path
 import yaml
 
 from lab.checking import (
-    GPUS_PER_NODE,
     Check,
     CheckFailedError,
     delete_namespace,
+    gpus_per_node,
     require_no_namespace,
     run_checks,
     worker_names,
@@ -192,7 +192,7 @@ def gpu_series_fresh(lab: Lab) -> None:
     counts = {
         sample_labels(sample)["hostname"]: sample_value(sample) for sample in metric_query(lab, expression)
     }
-    expected = {name: float(GPUS_PER_NODE) for name in worker_names(lab)}
+    expected = {name: float(gpus_per_node(lab)) for name in worker_names(lab)}
     if counts != expected:
         raise CheckFailedError(
             f"GPU series younger than {FRESH_SECONDS}s per hostname {counts}, expected {expected}"

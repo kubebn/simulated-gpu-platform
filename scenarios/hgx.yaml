@@ -1,2 +1,3 @@
 profile: h100
-modules: {gpuDra: true, gpuPlugin: false, monitoring: true, health: true, nic: false, computeDomain: false}
+gpusPerNode: 8
+modules: {gpuDra: true, gpuPlugin: false, monitoring: true, health: true, nic: false, computeDomain: false, mig: false}

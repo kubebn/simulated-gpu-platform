@@ -1,0 +1,4 @@
+# dranet lists the node's NICs, and Mokka's simulated ones sit in a merged /sys that only labelled pods see.
+podLabels: {nvml-mock.nvidia.com/host-sys: "true"}
+extraVolumes: [{name: host-sys, hostPath: {path: /sys}}]
+extraVolumeMounts: [{name: host-sys, mountPath: /sys}]

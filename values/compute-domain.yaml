@@ -1,0 +1,8 @@
+# Without ALT_PROC_DEVICES_PATH the compute-domains container crashes in GPUCluster mode: the chart has no field for
+# Mokka's substitute list of devices, but kubeletPlugin.env is supported and passes it through.
+draDriver:
+  computeDomains:
+    enabled: true
+    kubeletPlugin:
+      env:
+        - {name: ALT_PROC_DEVICES_PATH, value: /host/var/lib/nvml-mock/imex/proc-devices}

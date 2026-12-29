@@ -1,0 +1,18 @@
+# Two NVLink domains, as in a rack pair: rack-worker and rack-worker2 are in one, rack-worker3 in the other.
+# Node names are the ones kind gives the workers in clusters/rack.yaml.
+topology:
+  enabled: true
+  domains:
+    - name: rack-1
+      uuid: "00000000-0000-0000-0000-0000000000a1"
+      cliques: [{id: 0, nodes: [rack-worker, rack-worker2]}]
+    - name: rack-2
+      uuid: "00000000-0000-0000-0000-0000000000b2"
+      cliques: [{id: 0, nodes: [rack-worker3]}]
+# Lists are replaced, not merged: this is values/mokka.yaml's selector plus the one of the DRA driver's own pod.
+nri:
+  hostSys:
+    pciDiscovery:
+      podSelectors:
+        - matchLabels: {app: nvidia-dra-driver-kubelet-plugin}
+        - matchLabels: {dra-driver-nvidia-gpu-component: kubelet-plugin}
