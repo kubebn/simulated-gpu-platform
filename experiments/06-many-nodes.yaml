@@ -1,0 +1,17 @@
+id: "06"
+name: Many nodes fail together
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: all-workers                 # GPU 0 on every worker
+inject:
+  - {ctl: "temp 142"}
+expect:
+  condition: GpuThermalMarginWatch  # on every worker
+  cordoned: 2                       # the breaker stops the third
+  breaker: tripped
+  workload_moves: either            # it moves if its node is cordoned; it must run on the node that is not
+  alerts: [GpuBreakerTripped]
+# Cools all GPUs, waits for the conditions to clear, uncordons, closes the breaker, restarts fault-quarantine.
+recover:
+  - {reset_breaker: true}
+timeouts: {detect: 120, drain: 60, recover: 120}

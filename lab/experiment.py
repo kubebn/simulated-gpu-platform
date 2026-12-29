@@ -1,7 +1,7 @@
-import json
 import re
+import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,21 +14,24 @@ from lab.checking import (
     delete_namespace,
     pod_ready,
     require_no_namespace,
+    worker_names,
 )
-from lab.checks_alerts import MODULE_NAMESPACES, check_quiet, namespace_exists, our_rules
+from lab.checks_alerts import check_quiet, namespace_exists, our_rules
 from lab.checks_gpu import allocated_devices
-from lab.checks_health import (
-    HEALTH_CHECKS,
-    NODE_HEALTH_RESOURCE,
-    cordoned,
-    fault_conditions,
-    nvsentinel_pods,
-)
-from lab.checks_mokka import MOKKA_CONTAINER, MOKKA_NAMESPACE
+from lab.checks_health import HEALTH_CHECKS, breaker_status, cordoned, fault_conditions
 from lab.checks_monitoring import MONITORING_NAMESPACE, wait_until_ok
-from lab.cluster import NVSENTINEL_NAMESPACE, tool_env
-from lab.command import CommandError, run_command
-from lab.inject import mokka_pod_name, run_ctl
+from lab.checks_quiet import SETTLE_MAX_SECONDS, SETTLE_QUIET_SECONDS, quiet_baseline
+from lab.command import CommandError
+from lab.experiment_file import (
+    ALL_WORKERS,
+    DETECTABLE_MODULES,
+    KERNEL_LOG_GPU,
+    SINGLE_GPU_TARGETS,
+    Expect,
+    Experiment,
+    load_experiment,
+)
+from lab.inject import Step, Target, kernel_log_worker, run_step
 from lab.kube import (
     JsonObject,
     Lab,
@@ -44,37 +47,28 @@ from lab.kube import (
     pod_node,
 )
 from lab.kube import field as json_field
-from lab.scenario import MODULE_NAMES, REPO_ROOT, LabError
+from lab.results import (
+    RESULTS,
+    Progress,
+    Result,
+    print_table,
+    save_logs,
+    save_state,
+    say,
+    write_result,
+)
+from lab.scenario import REPO_ROOT, LabError
 
-EXPERIMENTS = REPO_ROOT / "experiments"
-RESULTS = REPO_ROOT / "results"
 WORKLOAD_MANIFEST = REPO_ROOT / "manifests" / "workload.yaml"
 WORKLOAD_NAMESPACE = "workload"
 WORKLOAD_DEPLOYMENT = "trainer"
 WORKLOAD_WAIT_SECONDS = 180
-ID_PATTERN = re.compile(r"[0-9]{2}")
 GPU_DEVICE = re.compile(r"gpu-([0-9]+)")
-SUPPORTED_TARGET = "workload-gpu"
-CORDONED_VALUES = ("target", "none")
-# The modules the runner can detect in a cluster, like the checks do: by the namespace they install.
-DETECTABLE_MODULES: dict[str, str] = {**MODULE_NAMESPACES, "monitoring": MONITORING_NAMESPACE}
+GPU_ALERT_PREFIX = "Gpu"
+QUIET_STATE = "inactive"
+BREAKER_TRIPPED_STATUS = "TRIPPED"
+HOSTNAME_LABEL = "kubernetes.io/hostname"
 POLL_SECONDS = 1
-STEPS = ("detected", "cordoned", "drained", "moved")
-EXPERIMENT_KEYS = {"id", "name", "scenario", "needs", "target", "inject", "expect", "recover", "timeouts"}
-EXPECT_KEYS = {"condition", "cordoned", "workload_moves", "alerts"}
-TIMEOUT_KEYS = {"detect", "drain", "recover"}
-
-
-class ExperimentFileError(LabError):
-    pass
-
-
-class UnsupportedCordonedError(ExperimentFileError):
-    pass
-
-
-class UnknownExperimentError(LabError):
-    pass
 
 
 class ScenarioMismatchError(LabError):
@@ -94,174 +88,17 @@ class ExperimentFailedError(LabError):
 
 
 @dataclass(frozen=True)
-class Expect:
-    condition: str
-    cordoned: str
-    workload_moves: bool
-    alerts: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class Timeouts:
-    detect: int
-    drain: int
-    recover: int
-
-
-@dataclass(frozen=True)
-class Experiment:
-    id: str
-    name: str
-    scenario: str
-    needs: tuple[str, ...]
-    target: str
-    inject: tuple[str, ...]
-    expect: Expect
-    recover: tuple[str, ...]
-    timeouts: Timeouts
-
-
-@dataclass(frozen=True)
-class Target:
+class Workload:
     node: str
     gpu: int
+    uid: str
 
 
 @dataclass(frozen=True)
-class Result:
-    id: str
-    name: str
-    passed: bool
-    failure: str | None
-    times: dict[str, float]
-
-
-@dataclass
-class Progress:
-    started: datetime
-    modules: tuple[str, ...]
-    target: Target | None = None
-    namespace_requested: bool = False
-    injecting: bool = False
-    measured: bool = False
-    state_saved: bool = False
-    times: dict[str, float] = field(default_factory=dict)
-    problems: list[str] = field(default_factory=list)
-
-
-def say(text: str) -> None:
-    print(text, flush=True)
-
-
-def keys_of(value: object, keys: set[str], where: str) -> dict[str, object]:
-    if not isinstance(value, dict):
-        raise ExperimentFileError(f"{where}: expected a mapping, got {value!r}")
-    unknown = sorted(str(name) for name in value if name not in keys)
-    missing = sorted(keys - set(value))
-    if unknown or missing:
-        raise ExperimentFileError(
-            f"{where}: unknown keys {unknown}, missing keys {missing}; allowed: {sorted(keys)}"
-        )
-    return value
-
-
-def text_of(value: object, where: str) -> str:
-    if not isinstance(value, str):
-        raise ExperimentFileError(f"{where}: must be a string, got {value!r}")
-    return value
-
-
-def seconds_of(value: object, where: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ExperimentFileError(f"{where}: must be a whole number of seconds above 0, got {value!r}")
-    return value
-
-
-def texts_of(value: object, where: str) -> tuple[str, ...]:
-    if not isinstance(value, list):
-        raise ExperimentFileError(f"{where}: must be a list, got {value!r}")
-    return tuple(text_of(item, f"{where}[]") for item in value)
-
-
-def steps_of(value: object, where: str) -> tuple[str, ...]:
-    if not isinstance(value, list) or not value:
-        raise ExperimentFileError(f"{where}: must be a list with at least one step, got {value!r}")
-    return tuple(text_of(keys_of(item, {"ctl"}, f"{where}[]")["ctl"], f"{where}[].ctl") for item in value)
-
-
-def cordoned_of(value: object, where: str) -> str:
-    if value not in CORDONED_VALUES:
-        raise UnsupportedCordonedError(
-            f"{where}: {value!r} is not supported yet; use one of {list(CORDONED_VALUES)}"
-        )
-    return str(value)
-
-
-def expect_of(value: object, where: str) -> Expect:
-    data = keys_of(value, EXPECT_KEYS, where)
-    moves = data["workload_moves"]
-    if not isinstance(moves, bool):
-        raise ExperimentFileError(f"{where}.workload_moves: must be true or false, got {moves!r}")
-    return Expect(
-        condition=text_of(data["condition"], f"{where}.condition"),
-        cordoned=cordoned_of(data["cordoned"], f"{where}.cordoned"),
-        workload_moves=moves,
-        alerts=texts_of(data["alerts"], f"{where}.alerts"),
-    )
-
-
-def timeouts_of(value: object, where: str) -> Timeouts:
-    data = keys_of(value, TIMEOUT_KEYS, where)
-    return Timeouts(
-        detect=seconds_of(data["detect"], f"{where}.detect"),
-        drain=seconds_of(data["drain"], f"{where}.drain"),
-        recover=seconds_of(data["recover"], f"{where}.recover"),
-    )
-
-
-def experiment_file(experiment_id: str) -> Path:
-    if ID_PATTERN.fullmatch(experiment_id) is None:
-        raise UnknownExperimentError(f"experiment id {experiment_id!r} must be two digits, like 01")
-    files = sorted(EXPERIMENTS.glob(f"{experiment_id}-*.yaml"))
-    if len(files) != 1:
-        raise UnknownExperimentError(
-            f"expected exactly one file {EXPERIMENTS}/{experiment_id}-*.yaml, found {[f.name for f in files]}"
-        )
-    return files[0]
-
-
-def load_experiment(experiment_id: str) -> Experiment:
-    path = experiment_file(experiment_id)
-    data = keys_of(yaml.safe_load(path.read_text()), EXPERIMENT_KEYS, str(path))
-    needs = texts_of(data["needs"], f"{path}: needs")
-    unknown = [name for name in needs if name not in MODULE_NAMES]
-    if unknown:
-        raise ExperimentFileError(f"{path}: needs has unknown modules {unknown}; known: {list(MODULE_NAMES)}")
-    undetectable = [name for name in needs if name not in DETECTABLE_MODULES]
-    if undetectable:
-        raise ExperimentFileError(
-            f"{path}: cannot tell whether modules {undetectable} are on; "
-            f"supported: {list(DETECTABLE_MODULES)}"
-        )
-    target = text_of(data["target"], f"{path}: target")
-    if target != SUPPORTED_TARGET:
-        raise ExperimentFileError(f"{path}: target {target!r} is not supported yet; use {SUPPORTED_TARGET!r}")
-    experiment = Experiment(
-        id=text_of(data["id"], f"{path}: id"),
-        name=text_of(data["name"], f"{path}: name"),
-        scenario=text_of(data["scenario"], f"{path}: scenario"),
-        needs=needs,
-        target=target,
-        inject=steps_of(data["inject"], f"{path}: inject"),
-        expect=expect_of(data["expect"], f"{path}: expect"),
-        recover=steps_of(data["recover"], f"{path}: recover"),
-        timeouts=timeouts_of(data["timeouts"], f"{path}: timeouts"),
-    )
-    if experiment.id != experiment_id:
-        raise ExperimentFileError(
-            f"{path}: id {experiment.id!r} does not match the file name, which says {experiment_id!r}"
-        )
-    return experiment
+class Run:
+    experiment: Experiment
+    workload: Workload
+    targets: tuple[Target, ...]
 
 
 def modules_on(lab: Lab) -> tuple[str, ...]:
@@ -279,9 +116,9 @@ def require_runnable(lab: Lab, experiment: Experiment, on: tuple[str, ...]) -> N
         raise ModuleOffError(
             f"experiment {experiment.id} needs the modules {off}, which are off in this cluster"
         )
-    if experiment.expect.alerts and "monitoring" not in on:
+    if (experiment.expect.alerts or experiment.expect.no_gpu_blame) and "monitoring" not in on:
         raise ModuleOffError(
-            f"experiment {experiment.id} expects alerts {list(experiment.expect.alerts)}, "
+            f"experiment {experiment.id} expects alerts {list(experiment.expect.alerts)} or no GPU blame, "
             "but the module monitoring is off in this cluster"
         )
 
@@ -330,9 +167,58 @@ def pod_running(pod: JsonObject) -> bool:
     return json_field(pod, "status", "phase") == "Running" and pod_ready(pod)
 
 
-def start_workload(lab: Lab, progress: Progress) -> tuple[Target, str]:
+def waiting_reasons(pods: list[JsonObject]) -> set[str]:
+    reasons: set[str] = set()
+    for pod in pods:
+        statuses = as_list(
+            as_object(pod.get("status"), "pod status").get("containerStatuses", []), "containerStatuses"
+        )
+        for status in statuses:
+            waiting = as_object(json_field(as_object(status, "containerStatuses[]"), "state"), "state").get(
+                "waiting"
+            )
+            if waiting is not None:
+                reasons.add(as_str(as_object(waiting, "state.waiting").get("reason"), "state.waiting.reason"))
+    return reasons
+
+
+def kernel_log_manifest(node: str) -> str:
+    # A preferred affinity: the pod starts on the node that reads the kernel log, but can still leave it.
+    documents = list(yaml.safe_load_all(WORKLOAD_MANIFEST.read_text()))
+    for document in documents:
+        entry = as_object(document, str(WORKLOAD_MANIFEST))
+        if entry.get("kind") == "Deployment":
+            spec = as_object(json_field(entry, "spec", "template", "spec"), "spec.template.spec")
+            spec["affinity"] = {
+                "nodeAffinity": {
+                    "preferredDuringSchedulingIgnoredDuringExecution": [
+                        {
+                            "weight": 100,
+                            "preference": {
+                                "matchExpressions": [
+                                    {"key": HOSTNAME_LABEL, "operator": "In", "values": [node]}
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+    return yaml.safe_dump_all(documents)
+
+
+def apply_workload(lab: Lab, experiment: Experiment) -> None:
+    if experiment.target != KERNEL_LOG_GPU:
+        kubectl(lab, ["apply", "-f", str(WORKLOAD_MANIFEST)])
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        manifest = Path(directory) / "workload.yaml"
+        manifest.write_text(kernel_log_manifest(kernel_log_worker(lab)))
+        kubectl(lab, ["apply", "-f", str(manifest)])
+
+
+def start_workload(lab: Lab, experiment: Experiment, progress: Progress) -> Workload:
     progress.namespace_requested = True
-    kubectl(lab, ["apply", "-f", str(WORKLOAD_MANIFEST)])
+    apply_workload(lab, experiment)
     try:
         kubectl(
             lab,
@@ -354,7 +240,22 @@ def start_workload(lab: Lab, progress: Progress) -> tuple[Target, str]:
         raise ExperimentFailedError(
             f"expected one running workload pod, found {[item_name(p) for p in pods]}"
         )
-    return pod_gpu(lab, pods[0]), pod_uid(pods[0])
+    gpu = pod_gpu(lab, pods[0])
+    workload = Workload(node=gpu.node, gpu=gpu.gpu, uid=pod_uid(pods[0]))
+    if experiment.target == KERNEL_LOG_GPU and workload.node != kernel_log_worker(lab):
+        raise ExperimentFailedError(
+            f"the workload started on {workload.node}, not on {kernel_log_worker(lab)}, "
+            "the worker that reads the kernel log, so an Xid would not reach NVSentinel"
+        )
+    return workload
+
+
+def fault_targets(lab: Lab, experiment: Experiment, workload: Workload) -> tuple[Target, ...]:
+    if experiment.target in SINGLE_GPU_TARGETS:
+        return (Target(node=workload.node, gpu=workload.gpu),)
+    if experiment.target == ALL_WORKERS:
+        return tuple(Target(node=name, gpu=0) for name in worker_names(lab))
+    return ()
 
 
 def condition_true(node: JsonObject, condition: str) -> bool:
@@ -372,83 +273,122 @@ def node_named(items: list[JsonObject], name: str) -> JsonObject:
     raise ExperimentFailedError(f"node {name} is gone")
 
 
-def require_others_untouched(items: list[JsonObject], target: str, elapsed: float) -> None:
-    for node in items:
-        if item_name(node) != target and (cordoned(node) or fault_conditions(node)):
+def gpu_alerts_active(lab: Lab) -> list[str]:
+    return [
+        f"{rule.get('name')} is {rule.get('state')}"
+        for rule in our_rules(lab)
+        if str(rule.get("name")).startswith(GPU_ALERT_PREFIX) and rule.get("state") != QUIET_STATE
+    ]
+
+
+def check_cordons(expect: Expect, allowed: set[str], items: list[JsonObject], when: str) -> None:
+    cordoned_nodes = sorted(item_name(node) for node in items if cordoned(node))
+    if isinstance(expect.cordoned, str):
+        stray = [name for name in cordoned_nodes if name not in allowed]
+        if stray:
             raise ExperimentFailedError(
-                f"node {item_name(node)} is not the target {target}, but after {elapsed:.0f}s it is "
-                f"cordoned={cordoned(node)} with fault conditions {fault_conditions(node)}"
+                f"{when}: nodes {stray} are cordoned, but only {sorted(allowed)} may be"
             )
+    elif len(cordoned_nodes) > expect.cordoned:
+        raise ExperimentFailedError(
+            f"{when}: {len(cordoned_nodes)} nodes are cordoned {cordoned_nodes}, "
+            f"expected at most {expect.cordoned}"
+        )
 
 
-def required_steps(expect: Expect) -> list[str]:
-    steps = ["detected"]
-    if expect.cordoned == "target":
-        steps.append("cordoned")
-    if expect.workload_moves:
-        steps += ["drained", "moved"]
-    return steps
+def check_invariants(
+    lab: Lab, run: Run, items: list[JsonObject], pods: list[JsonObject], elapsed: float
+) -> None:
+    # What must hold at every moment from the injection until the end of the measurement.
+    expect = run.experiment.expect
+    when = f"after {elapsed:.0f}s"
+    allowed = {target.node for target in run.targets}
+    check_cordons(expect, allowed, items, when)
+    with_condition = allowed if expect.condition is not None else set()
+    faulty = {
+        item_name(node): fault_conditions(node)
+        for node in items
+        if fault_conditions(node) and item_name(node) not in with_condition
+    }
+    if faulty:
+        raise ExperimentFailedError(f"{when}: nodes have fault conditions that were not expected: {faulty}")
+    if expect.workload_moves is False and run.workload.uid not in {pod_uid(pod) for pod in pods}:
+        raise ExperimentFailedError(f"{when}: the workload pod was removed, expected it to stay")
+    if expect.no_gpu_blame:
+        active = gpu_alerts_active(lab)
+        if active:
+            raise ExperimentFailedError(f"{when}: a Gpu* alert is not quiet: {active}")
 
 
-def moved(lab: Lab, pods: list[JsonObject], target: Target, old_uid: str) -> bool:
+def moved(lab: Lab, pods: list[JsonObject], workload: Workload) -> bool:
     candidates = [
         pod
         for pod in pods
-        if pod_uid(pod) != old_uid
+        if pod_uid(pod) != workload.uid
         and pod_running(pod)
-        and pod_node(pod) != target.node
+        and pod_node(pod) != workload.node
         and has_gpu_claim(pod)
     ]
-    return any(pod_gpu(lab, pod).node != target.node for pod in candidates)
+    return any(pod_gpu(lab, pod).node != workload.node for pod in candidates)
 
 
-def watch(lab: Lab, experiment: Experiment, target: Target, old_uid: str, progress: Progress) -> None:
-    expect = experiment.expect
-    timeouts = experiment.timeouts
-    required = required_steps(expect)
-    quiet_needed = expect.cordoned == "none" or not expect.workload_moves
-    injected_at = time.monotonic()
+def reached(lab: Lab, run: Run, items: list[JsonObject], pods: list[JsonObject]) -> dict[str, bool]:
+    expect = run.experiment.expect
+    holds: dict[str, bool] = {}
+    if expect.condition is not None:
+        holds["detected"] = all(
+            condition_true(node_named(items, target.node), expect.condition) for target in run.targets
+        )
+    if isinstance(expect.cordoned, str):
+        holds["cordoned"] = cordoned(node_named(items, run.targets[0].node))
+    elif expect.cordoned > 0:
+        holds["cordoned"] = sum(1 for node in items if cordoned(node)) == expect.cordoned
+    if expect.workload_moves is True:
+        holds["drained"] = run.workload.uid not in {pod_uid(pod) for pod in pods}
+        holds["moved"] = moved(lab, pods, run.workload)
+    if expect.workload_moves is None:
+        holds["survived"] = any(
+            pod_running(pod) and not cordoned(node_named(items, pod_node(pod))) for pod in pods
+        )
+    if expect.breaker_tripped:
+        holds["breaker"] = breaker_status(lab) == BREAKER_TRIPPED_STATUS
+    if expect.pod_waiting:
+        holds["waiting"] = bool(waiting_reasons(pods) & set(expect.pod_waiting))
+    return holds
+
+
+def watch(lab: Lab, run: Run, injected_at: float, progress: Progress) -> None:
+    expect = run.experiment.expect
+    timeouts = run.experiment.timeouts
+    quiet_needed = not isinstance(expect.cordoned, str) or expect.workload_moves is not True
     while True:
         items = nodes(lab)
         pods = workload_pods(lab)
         elapsed = time.monotonic() - injected_at
-        require_others_untouched(items, target.node, elapsed)
-        node = node_named(items, target.node)
-        old_gone = old_uid not in {pod_uid(pod) for pod in pods}
-        holds = {
-            "detected": condition_true(node, expect.condition),
-            "cordoned": cordoned(node),
-            "drained": old_gone,
-        }
-        for step, reached in holds.items():
-            if reached and step not in progress.times:
+        check_invariants(lab, run, items, pods, elapsed)
+        holds = reached(lab, run, items, pods)
+        for step, hold in holds.items():
+            if hold and step not in progress.times:
                 progress.times[step] = round(elapsed, 1)
                 say(f"{step:<10} {elapsed:.1f}s")
-        if "moved" not in progress.times and moved(lab, pods, target, old_uid):
-            progress.times["moved"] = round(elapsed, 1)
-            say(f"{'moved':<10} {elapsed:.1f}s")
-        if expect.cordoned == "none" and cordoned(node):
-            raise ExperimentFailedError(
-                f"node {target.node} was cordoned after {elapsed:.0f}s, expected none"
-            )
-        if not expect.workload_moves and old_gone:
-            raise ExperimentFailedError(
-                f"the workload pod was removed after {elapsed:.0f}s, expected it to stay"
-            )
-        detected_at = progress.times.get("detected")
-        if all(step in progress.times for step in required) and (
-            not quiet_needed or (detected_at is not None and elapsed >= detected_at + timeouts.drain)
+        # "survived" must hold at the end, not only once.
+        missing = [
+            step
+            for step, hold in holds.items()
+            if step not in progress.times or (step == "survived" and not hold)
+        ]
+        if not missing and (
+            not quiet_needed or elapsed >= max(progress.times.values(), default=0.0) + timeouts.drain
         ):
             return
-        missing = [step for step in required if step not in progress.times]
         if elapsed > timeouts.detect:
-            late = [step for step in missing if step in ("detected", "cordoned")]
+            late = [step for step in missing if step not in ("drained", "moved")]
             if late:
                 raise ExperimentFailedError(
                     f"{late} not seen within {timeouts.detect}s of the injection; "
                     f"expected condition {expect.condition}"
                 )
-        anchor = progress.times.get("cordoned" if expect.cordoned == "target" else "detected")
+        anchor = progress.times.get("cordoned", progress.times.get("detected"))
         if anchor is not None and elapsed > anchor + timeouts.drain:
             late = [step for step in missing if step in ("drained", "moved")]
             if late:
@@ -468,102 +408,74 @@ def alerts_firing(lab: Lab, names: tuple[str, ...]) -> list[str]:
     ]
 
 
-def wait_for_alerts(lab: Lab, experiment: Experiment) -> None:
-    names = experiment.expect.alerts
+def wait_for_alerts(lab: Lab, run: Run, injected_at: float) -> None:
+    names = run.experiment.expect.alerts
     if not names:
         say(f"{'alerts':<10} not checked")
         return
-    deadline = time.monotonic() + experiment.timeouts.detect
+    detect = run.experiment.timeouts.detect
+    deadline = time.monotonic() + detect
     while True:
+        check_invariants(lab, run, nodes(lab), workload_pods(lab), time.monotonic() - injected_at)
         firing = alerts_firing(lab, names)
         if len(firing) == len(names):
             say(f"{'alerts':<10} firing: {list(names)}")
             return
         if time.monotonic() >= deadline:
             raise ExperimentFailedError(
-                f"alerts {[n for n in names if n not in firing]} not firing {experiment.timeouts.detect}s "
+                f"alerts {[n for n in names if n not in firing]} not firing {detect}s "
                 "after the experiment reached its expected state"
             )
         time.sleep(POLL_SECONDS)
 
 
-def run_steps(lab: Lab, target: Target, steps: tuple[str, ...]) -> None:
+def run_steps(lab: Lab, targets: tuple[Target, ...], steps: tuple[Step, ...]) -> None:
     for step in steps:
-        run_ctl(lab, target.node, target.gpu, step)
+        run_step(lab, step, targets)
+
+
+def observe_quiet(lab: Lab, run: Run, observe_seconds: int) -> None:
+    if not quiet_baseline(lab, SETTLE_QUIET_SECONDS, SETTLE_MAX_SECONDS, observe_seconds):
+        raise ExperimentFailedError(f"the quiet baseline of {observe_seconds}s failed, see the lines above")
+    check_invariants(lab, run, nodes(lab), workload_pods(lab), float(observe_seconds))
 
 
 def measure(lab: Lab, experiment: Experiment, progress: Progress) -> None:
-    target, old_uid = start_workload(lab, progress)
-    progress.target = target
-    say(f"{'target':<10} {target.node} gpu {target.gpu}")
+    workload = start_workload(lab, experiment, progress)
+    targets = fault_targets(lab, experiment, workload)
+    progress.targets = targets
+    run = Run(experiment=experiment, workload=workload, targets=targets)
+    say(f"{'workload':<10} {workload.node} gpu {workload.gpu}")
+    say(f"{'target':<10} {[(target.node, target.gpu) for target in targets]}")
+    if experiment.observe is not None:
+        observe_quiet(lab, run, experiment.observe)
+        progress.measured = True
+        return
     progress.injecting = True
-    run_steps(lab, target, experiment.inject)
+    run_steps(lab, targets, experiment.inject)
+    injected_at = time.monotonic()
     say(f"{'injected':<10} {list(experiment.inject)}")
-    watch(lab, experiment, target, old_uid, progress)
-    wait_for_alerts(lab, experiment)
+    watch(lab, run, injected_at, progress)
+    wait_for_alerts(lab, run, injected_at)
     progress.measured = True
 
 
-def recovered(lab: Lab, experiment: Experiment, target: Target) -> bool:
-    node = node_named(nodes(lab), target.node)
-    return not condition_true(node, experiment.expect.condition) and not cordoned(node)
+def recovered(lab: Lab) -> bool:
+    return not any(cordoned(node) or fault_conditions(node) for node in nodes(lab))
 
 
-def recover(lab: Lab, experiment: Experiment, target: Target, progress: Progress) -> None:
+def recover(lab: Lab, experiment: Experiment, targets: tuple[Target, ...], progress: Progress) -> None:
     started = time.monotonic()
-    run_steps(lab, target, experiment.recover)
-    while not recovered(lab, experiment, target):
+    run_steps(lab, targets, experiment.recover)
+    while not recovered(lab):
         if time.monotonic() - started > experiment.timeouts.recover:
             raise ExperimentFailedError(
-                f"node {target.node} still has condition {experiment.expect.condition} or is cordoned "
+                f"a node is still cordoned or has a Gpu*/SysLog* condition "
                 f"{experiment.timeouts.recover}s after the recover steps"
             )
         time.sleep(POLL_SECONDS)
     progress.times["recovered"] = round(time.monotonic() - started, 1)
     say(f"{'recovered':<10} {progress.times['recovered']:.1f}s")
-
-
-def helm_releases(lab: Lab) -> dict[str, str]:
-    command = ["helm", "--kube-context", lab.context, "list", "--all-namespaces", "--output", "json"]
-    releases = json.loads(run_command(command, tool_env(lab.scenario)))
-    entries = [as_object(item, "helm list[]") for item in as_list(releases, "helm list")]
-    return {
-        f"{as_str(entry.get('namespace'), 'namespace')}/{as_str(entry.get('name'), 'name')}": as_str(
-            entry.get("chart"), "chart"
-        )
-        for entry in entries
-    }
-
-
-def write_file(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-
-
-def save_state(lab: Lab, logs: Path, progress: Progress) -> None:
-    progress.state_saved = True
-    try:
-        write_file(logs / "nodes.yaml", kubectl(lab, ["get", "nodes", "-o", "yaml"]))
-        write_file(logs / "nodehealths.yaml", kubectl(lab, ["get", NODE_HEALTH_RESOURCE, "-o", "yaml"]))
-    except CommandError as error:
-        progress.problems.append(f"saving node state failed: {error}")
-
-
-def save_logs(lab: Lab, logs: Path, progress: Progress) -> None:
-    since = progress.started.strftime("%Y-%m-%dT%H:%M:%SZ")
-    try:
-        write_file(logs / "events.yaml", kubectl(lab, ["get", "events", "--all-namespaces", "-o", "yaml"]))
-        for pod in nvsentinel_pods(lab):
-            arguments = ["logs", item_name(pod), "-n", NVSENTINEL_NAMESPACE, "--all-containers", "--prefix"]
-            write_file(
-                logs / f"nvsentinel-{item_name(pod)}.log", kubectl(lab, [*arguments, f"--since-time={since}"])
-            )
-        if progress.target is not None:
-            pod_name = mokka_pod_name(lab, progress.target.node)
-            arguments = ["logs", pod_name, "-n", MOKKA_NAMESPACE, "-c", MOKKA_CONTAINER]
-            write_file(logs / f"mokka-{progress.target.node}.log", kubectl(lab, arguments))
-    except (CommandError, LabError) as error:
-        progress.problems.append(f"saving logs failed: {error}")
 
 
 def finish(lab: Lab, experiment: Experiment, progress: Progress, run_dir: Path) -> Result:
@@ -573,9 +485,9 @@ def finish(lab: Lab, experiment: Experiment, progress: Progress, run_dir: Path) 
         progress.problems.append("experiment: stopped by an unexpected error, see the traceback")
     if failed:
         save_state(lab, logs, progress)
-    if progress.injecting and progress.target is not None:
+    if progress.injecting:
         try:
-            recover(lab, experiment, progress.target, progress)
+            recover(lab, experiment, progress.targets, progress)
         except LabError as error:
             progress.problems.append(f"recovery failed, the fault may still be injected: {error}")
     if progress.namespace_requested:
@@ -605,24 +517,6 @@ def finish(lab: Lab, experiment: Experiment, progress: Progress, run_dir: Path) 
     return result
 
 
-def write_result(lab: Lab, experiment: Experiment, progress: Progress, result: Result, run_dir: Path) -> None:
-    target = progress.target
-    document = {
-        "id": experiment.id,
-        "name": experiment.name,
-        "scenario": experiment.scenario,
-        "modules": list(progress.modules),
-        "target": None if target is None else {"node": target.node, "gpu": target.gpu},
-        "passed": result.passed,
-        "failure": result.failure,
-        "times": {name: result.times.get(name) for name in (*STEPS, "recovered")},
-        "started": progress.started.isoformat(timespec="seconds"),
-        "ended": datetime.now(UTC).isoformat(timespec="seconds"),
-        "helm_releases": helm_releases(lab),
-    }
-    write_file(run_dir / f"{experiment.id}.json", json.dumps(document, indent=2) + "\n")
-
-
 def require_healthy_start(lab: Lab) -> None:
     try:
         check_healthy(lab)
@@ -646,17 +540,6 @@ def run_one(lab: Lab, experiment: Experiment, on: tuple[str, ...], run_dir: Path
     finally:
         result = finish(lab, experiment, progress, run_dir)
     return result
-
-
-def format_time(value: float | None) -> str:
-    return "-" if value is None else f"{value:.1f}"
-
-
-def print_table(results: list[Result]) -> None:
-    say(f"{'id':<4} {'result':<7} " + " ".join(f"{name:>10}" for name in (*STEPS, "recovered")))
-    for result in results:
-        times = " ".join(f"{format_time(result.times.get(name)):>10}" for name in (*STEPS, "recovered"))
-        say(f"{result.id:<4} {'PASS' if result.passed else 'FAIL':<7} {times}")
 
 
 def run_experiments(ids: list[str]) -> bool:

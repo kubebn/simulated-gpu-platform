@@ -1,0 +1,15 @@
+id: "02"
+name: Uncorrectable memory errors
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: workload-gpu
+inject:
+  - {ctl: "fail --mode ecc_uncorrectable"}
+expect:
+  condition: GpuMemWatch
+  cordoned: target
+  workload_moves: true
+  alerts: [GpuEccErrors, GpuNodeQuarantined]
+recover:
+  - {ctl: "fail --mode healthy"}
+timeouts: {detect: 120, drain: 60, recover: 90}

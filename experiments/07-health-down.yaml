@@ -1,0 +1,15 @@
+id: "07"
+name: NVSentinel itself fails
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: none
+inject:
+  - {scale: "nvsentinel/fault-quarantine=0"}
+expect:
+  condition: none
+  cordoned: none
+  workload_moves: false
+  alerts: [NvsentinelDown]          # needs about 2 minutes
+recover:
+  - {scale: "nvsentinel/fault-quarantine=1"}
+timeouts: {detect: 240, drain: 30, recover: 120}

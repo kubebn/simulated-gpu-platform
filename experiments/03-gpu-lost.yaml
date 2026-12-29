@@ -1,0 +1,18 @@
+id: "03"
+name: GPU lost
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+# The workload starts on the worker that reads the kernel log; NVSentinel sees this fault only there.
+target: kernel-log-gpu
+inject:
+  - {ctl: "fail --mode fallen_off_bus --xid 79"}
+expect:
+  condition: SysLogsXIDError
+  cordoned: target
+  workload_moves: true
+  alerts: [GpuMissing, GpuNodeQuarantined]
+# NVSentinel clears an Xid fault only after the reset line.
+recover:
+  - {ctl: "fail --mode healthy"}
+  - {kernel_log: "GPU reset executed: {uuid}, success: true"}
+timeouts: {detect: 150, drain: 60, recover: 90}

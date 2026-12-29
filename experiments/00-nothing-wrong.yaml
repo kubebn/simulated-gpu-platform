@@ -1,0 +1,14 @@
+id: "00"
+name: Nothing is wrong
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: none
+observe: 900               # seconds of quiet baseline with the workload running; nothing is injected
+inject: []
+expect:
+  condition: none
+  cordoned: none
+  workload_moves: false
+  alerts: []
+recover: []
+timeouts: {detect: 120, drain: 60, recover: 90}

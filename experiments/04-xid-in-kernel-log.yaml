@@ -1,0 +1,16 @@
+id: "04"
+name: Xid in the kernel log, GPU still there
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: kernel-log-gpu
+inject:
+  - {ctl: "fail --mode ecc_uncorrectable --xid 48"}
+expect:
+  condition: SysLogsXIDError
+  cordoned: target                  # and no other node: the runner watches all nodes
+  workload_moves: true
+  alerts: [GpuNodeQuarantined]
+recover:
+  - {ctl: "fail --mode healthy"}
+  - {kernel_log: "GPU reset executed: {uuid}, success: true"}
+timeouts: {detect: 120, drain: 60, recover: 90}

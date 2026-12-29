@@ -1,0 +1,17 @@
+id: "08"
+name: Not a GPU fault, an image that does not exist
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: none
+inject:
+  - {apply: bad-image.yaml}
+expect:
+  condition: none
+  cordoned: none
+  workload_moves: false             # the healthy workload keeps running
+  pod_waiting: [ErrImagePull, ImagePullBackOff]
+  no_gpu_blame: true                # no Gpu*/SysLog* condition, no cordon, no Gpu* alert pending or firing
+  alerts: []
+recover:
+  - {delete: bad-image.yaml}
+timeouts: {detect: 120, drain: 120, recover: 90}

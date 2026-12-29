@@ -1,0 +1,15 @@
+id: "05"
+name: NVLink errors
+scenario: hgx
+needs: [gpuDra, health, monitoring]
+target: workload-gpu
+inject:
+  - {ctl: "nvlink-error --links 0,3 250"}
+expect:
+  condition: none                   # NVSentinel does not see NVLink errors
+  cordoned: none
+  workload_moves: false
+  alerts: [GpuNvlinkErrors]         # needs about 90-120 s
+recover:
+  - {ctl: "nvlink-error 0"}
+timeouts: {detect: 240, drain: 30, recover: 180}

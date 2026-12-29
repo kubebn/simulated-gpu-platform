@@ -123,6 +123,11 @@ def check_quiet(lab: Lab) -> None:
         raise CheckFailedError("; ".join(active))
 
 
+def check_becomes_quiet(lab: Lab) -> None:
+    # Metrics lag behind a build, so an alert can be pending for a moment. A real fault stays active.
+    wait_until_ok(check_quiet, lab)
+
+
 def check_alerts(lab: Lab) -> bool:
     checks: list[Check] = [
         (
@@ -130,6 +135,6 @@ def check_alerts(lab: Lab) -> bool:
             check_loaded,
         ),
         ("every alert has a severity label and summary and runbook annotations", check_metadata),
-        ("no alert is pending or firing", check_quiet),
+        ("no alert is pending or firing", check_becomes_quiet),
     ]
     return run_checks(lab, checks)
